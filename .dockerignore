@@ -1,0 +1,13 @@
+# 构建上下文忽略项
+data/
+*.db
+*.db-wal
+*.db-shm
+arrival-tracker
+arrival-tracker.exe
+.idea/
+.vscode/
+*.log
+samples/
+.tmp_probe/
+extension/.tmp_probe/

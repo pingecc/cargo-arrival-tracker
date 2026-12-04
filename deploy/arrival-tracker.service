@@ -1,0 +1,25 @@
+[Unit]
+Description=Arrival Tracker（清关落地工作台）
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=arrival
+Group=arrival
+WorkingDirectory=/opt/arrival-tracker
+# 配置集中在 /etc/arrival-tracker/env（见 deploy/env.example，或文档 §4）
+EnvironmentFile=-/etc/arrival-tracker/env
+ExecStart=/opt/arrival-tracker/arrival-tracker
+Restart=always
+RestartSec=3
+LimitNOFILE=8192
+# SQLite 用 WAL：给足时间刷盘
+TimeoutStopSec=20
+
+# 日志走 journald：journalctl -u arrival-tracker -f
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

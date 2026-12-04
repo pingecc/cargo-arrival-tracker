@@ -1,0 +1,614 @@
+{
+  "version": 1,
+  "airlines": [
+    {
+      "code": "014",
+      "name": "加拿大航空货运 Air Canada Cargo",
+      "enabled": true,
+      "adapter": "aircanada",
+      "source_url": "https://www.aircanada.com/cargo/tracking",
+      "request": {
+        "page_url": "https://www.aircanada.com/cargo/tracking",
+        "timeout": 45,
+        "budget": 240,
+        "proxy": "http://192.168.5.8:7890",
+        "fallback_adapter": "aircanada_portal",
+        "portal_url": "https://trackandtrace.com/track.html?track={awb}&carrier=aircargo&autodetect=true"
+      },
+      "extract": {
+        "type": "table",
+        "table": {
+          "row_selector": "#ac-result",
+          "take": "last",
+          "columns": {
+            "flight_no": "td:nth-child(1)",
+            "origin": "td:nth-child(2)",
+            "departure_time": "td:nth-child(3)",
+            "destination": "td:nth-child(4)",
+            "arrival_time": "td:nth-child(5)",
+            "status": "td:nth-child(6)"
+          }
+        }
+      },
+      "capture": {
+        "mode": "steps",
+        "url": "https://www.aircanada.com/cargo/tracking",
+        "steps": [
+          {
+            "action": "fill",
+            "selector": "input[formcontrolname=airwayNumber]",
+            "value": "{serial}"
+          },
+          {
+            "action": "click",
+            "selector": ".loading-button-wrapper button"
+          }
+        ],
+        "wait_ms": 6000,
+        "full_page": true,
+        "timeout": 60
+      }
+    },
+    {
+      "code": "071",
+      "name": "埃塞俄比亚航空货运 Ethiopian Cargo",
+      "enabled": true,
+      "adapter": "ethiopian",
+      "source_url": "https://cargo.ethiopianairlines.com/my-cargo/track-your-shipment",
+      "request": {
+        "page_url": "https://cargo.ethiopianairlines.com/my-cargo/track-your-shipment?awbnumber={awb}",
+        "timeout": 25
+      },
+      "extract": {
+        "type": "table",
+        "table": {
+          "row_selector": "#et-result tbody tr",
+          "columns": {
+            "arrival_time": "td:nth-child(1)"
+          }
+        }
+      },
+      "capture": {
+        "mode": "auto",
+        "wait_ms": 3000,
+        "full_page": true
+      }
+    },
+    {
+      "code": "079",
+      "name": "菲律宾航空货运 Philippine Airlines Cargo",
+      "enabled": true,
+      "adapter": "pal",
+      "source_url": "https://cargo.pal.com.ph/HtmlFiles/AWBTracking/AWBTracking.html",
+      "request": {
+        "api": "https://cargo.pal.com.ph/Services/Shipment/AWBTrackingService.svc/GetAWBTrackingRecord",
+        "page_url": "https://cargo.pal.com.ph/HtmlFiles/AWBTracking/AWBTracking.html"
+      },
+      "extract": {
+        "type": "table",
+        "table": {
+          "row_selector": "#pal-result",
+          "columns": {
+            "arrival_time": "td:nth-child(5)"
+          }
+        }
+      }
+    },
+    {
+      "code": "086",
+      "name": "新西兰航空货运 Air New Zealand Cargo",
+      "enabled": true,
+      "adapter": "airnz",
+      "source_url": "https://www.airnewzealandcargo.com/self-service/track-and-trace",
+      "request": {
+        "page_url": "https://www.airnewzealandcargo.com/self-service/track-and-trace",
+        "headless": false,
+        "attempts": 4,
+        "timeout": 25,
+        "budget": 150,
+        "profile_dir": "data/browser/airnz"
+      },
+      "extract": {
+        "type": "table",
+        "table": {
+          "row_selector": "#nz-result tbody tr",
+          "columns": {
+            "arrival_time": "td:nth-child(6)"
+          }
+        }
+      }
+    },
+    {
+      "code": "098",
+      "name": "印度航空货运 Air India Cargo",
+      "enabled": true,
+      "adapter": "icargo",
+      "source_url": "https://aicargoportal.airindia.com/icargoneoportal/app/main/",
+      "request": {
+        "gateway": "https://aicargoportal.airindia.com/portalgateway/graphql",
+        "portal": "https://aicargoportal.airindia.com/icargoneoportal/app/",
+        "label": "印度航空"
+      },
+      "extract": {
+        "type": "table",
+        "table": {
+          "row_selector": "#ci-result tbody tr",
+          "columns": {
+            "arrival_time": "td:nth-child(5)"
+          }
+        }
+      }
+    },
+    {
+      "code": "112",
+      "name": "中国东方航空 China Eastern Cargo",
+      "enabled": true,
+      "adapter": "ceair",
+      "source_url": "http://cargo2.ceair.com/mu/Service/getawbinfo.aspx?strCul=zh-CN",
+      "request": {
+        "page_url": "http://cargo2.ceair.com/mu/Service/getawbinfo.aspx?strCul=zh-CN",
+        "max_captcha_attempts": 8,
+        "budget": 120
+      },
+      "extract": {
+        "type": "table",
+        "table": {
+          "row_selector": "#ceair-result tbody tr",
+          "columns": {
+            "arrival_time": "td:nth-child(5)"
+          }
+        }
+      }
+    },
+    {
+      "code": "125",
+      "name": "IAG Cargo 英航货运",
+      "enabled": true,
+      "adapter": "iagcargo",
+      "source_url": "https://www.iagcargo.com/en/home/",
+      "request": {
+        "api": "https://api.tracking.iagcargo.com/tracking"
+      },
+      "extract": {
+        "type": "table",
+        "table": {
+          "row_selector": "#iag-result tbody tr",
+          "columns": {
+            "arrival_time": "td:nth-child(5)"
+          }
+        }
+      }
+    },
+    {
+      "code": "160",
+      "name": "国泰货运 Cathay Cargo",
+      "enabled": true,
+      "adapter": "cathay",
+      "source_url": "https://www.cathaycargo.com/en-us/track-and-trace.html",
+      "request": {
+        "page_url": "https://www.cathaycargo.com/en-us/track-and-trace.html",
+        "api_url": "https://api.cathaypacific.com/cargo-shipments/v1/tracking",
+        "language_id": "en-us",
+        "budget": 180,
+        "proxy": "http://192.168.5.8:7890"
+      },
+      "extract": {
+        "type": "table",
+        "table": {
+          "row_selector": "#cx-result tbody tr",
+          "take": "last",
+          "columns": {
+            "flight_no": "td:nth-child(1)",
+            "origin": "td:nth-child(2)",
+            "departure_time": "td:nth-child(3)",
+            "destination": "td:nth-child(4)",
+            "arrival_time": "td:nth-child(5)",
+            "status": "td:nth-child(6)"
+          }
+        }
+      },
+      "capture": {
+        "mode": "steps",
+        "url": "https://www.cathaycargo.com/en-us/track-and-trace.html",
+        "steps": [
+          {
+            "action": "fill",
+            "selector": "input[id$=_airlineCodeField]",
+            "value": "{code}"
+          },
+          {
+            "action": "click",
+            "selector": "#cargo_multipillsinput--lumi .-warpper"
+          },
+          {
+            "action": "type",
+            "value": "{serial}"
+          },
+          {
+            "action": "click",
+            "selector": "input[type=submit].-searchbar-submit"
+          }
+        ],
+        "wait_ms": 8000,
+        "full_page": true,
+        "timeout": 60
+      }
+    },
+    {
+      "code": "180",
+      "name": "大韩航空货运 Korean Air Cargo",
+      "enabled": true,
+      "adapter": "koreanair",
+      "source_url": "https://cargo.koreanair.com/en/tracking",
+      "request": {
+        "page_url": "https://cargo.koreanair.com/en/tracking",
+        "api_url": "https://cargo.koreanair.com/cargoportal/services/trackawb"
+      },
+      "extract": {
+        "type": "table",
+        "table": {
+          "row_selector": "#ke-result tbody tr",
+          "take": "last",
+          "columns": {
+            "flight_no": "td:nth-child(1)",
+            "origin": "td:nth-child(2)",
+            "departure_time": "td:nth-child(3)",
+            "destination": "td:nth-child(4)",
+            "arrival_time": "td:nth-child(5)",
+            "status": "td:nth-child(6)"
+          }
+        }
+      },
+      "capture": {
+        "mode": "steps",
+        "url": "https://cargo.koreanair.com/en/tracking",
+        "steps": [
+          {
+            "action": "fill",
+            "selector": "#edit-airline-code--3",
+            "value": "{code}"
+          },
+          {
+            "action": "fill",
+            "selector": "#edit-awb-number--3",
+            "value": "{serial}"
+          },
+          {
+            "action": "click",
+            "selector": "#edit-submit--10"
+          }
+        ],
+        "wait_ms": 6000,
+        "full_page": true,
+        "timeout": 60,
+        "fail_on_text": "ESC401"
+      }
+    },
+    {
+      "code": "205",
+      "name": "全日空货运 ANA Cargo",
+      "enabled": true,
+      "adapter": "icargo",
+      "source_url": "https://www.anacargo.jp/en/int/",
+      "request": {
+        "gateway": "https://prd.intcgo.ana.co.jp/portalgateway/graphql",
+        "portal": "https://prd.intcgo.ana.co.jp/icargoneoportal/app/",
+        "auth": "bearer",
+        "label": "全日空"
+      },
+      "extract": {
+        "type": "table",
+        "table": {
+          "row_selector": "#ci-result tbody tr",
+          "columns": {
+            "arrival_time": "td:nth-child(5)"
+          }
+        }
+      },
+      "capture": {
+        "mode": "auto",
+        "wait_ms": 4000,
+        "full_page": true
+      }
+    },
+    {
+      "code": "235",
+      "name": "土耳其航空货运 Turkish Cargo",
+      "enabled": true,
+      "adapter": "turkish",
+      "source_url": "https://www.turkishcargo.com/en/cargo-tracking",
+      "request": {
+        "page_url": "https://www.turkishcargo.com/en/cargo-tracking",
+        "headless": false,
+        "attempts": 5,
+        "timeout": 15,
+        "budget": 240,
+        "profile_dir": "data/browser/turkish"
+      },
+      "extract": {
+        "type": "table",
+        "table": {
+          "row_selector": "#tk-result tbody tr",
+          "columns": {
+            "arrival_time": "td:nth-child(5)"
+          }
+        }
+      }
+    },
+    {
+      "code": "297",
+      "name": "中华航空货运 China Airlines Cargo",
+      "enabled": true,
+      "adapter": "chinaairlines",
+      "source_url": "https://icargowebportal.china-airlines.com/icargoneoportal/app/#/app",
+      "request": {
+        "gateway": "https://icargowebportal.china-airlines.com/portalgateway/graphql"
+      },
+      "extract": {
+        "type": "table",
+        "table": {
+          "row_selector": "#ci-result tbody tr",
+          "columns": {
+            "arrival_time": "td:nth-child(5)"
+          }
+        }
+      },
+      "capture": {
+        "mode": "auto",
+        "wait_ms": 4000,
+        "full_page": true
+      }
+    },
+    {
+      "code": "369",
+      "name": "云途物流 YunExpress",
+      "enabled": true,
+      "adapter": "yunfreight",
+      "source_url": "https://track.yunfreight.com/",
+      "request": {
+        "api": "https://services.yunfreight.com/api/Track/Get"
+      },
+      "extract": {
+        "type": "table",
+        "table": {
+          "row_selector": "#yf-result tbody tr",
+          "columns": {
+            "arrival_time": "td:nth-child(5)"
+          }
+        }
+      }
+    },
+    {
+      "code": "489",
+      "name": "Cargojet 货运航空",
+      "enabled": true,
+      "adapter": "cargojet",
+      "source_url": "https://km.cargojet.com/ords/f?p=102:857:0::NO:::&tz=8:00",
+      "request": {
+        "page_url": "https://km.cargojet.com/ords/f?p=102:857:0::NO:::&tz=8:00"
+      },
+      "extract": {
+        "type": "table",
+        "table": {
+          "row_selector": "table tbody tr",
+          "columns": {
+            "arrival_time": "td:nth-child(4)"
+          }
+        }
+      }
+    },
+    {
+      "code": "695",
+      "name": "长荣航空货运 EVA Air Cargo",
+      "enabled": true,
+      "adapter": "evaair",
+      "source_url": "https://www.brcargo.com/NEC_WEB/Tracking/QuickTracking/Index",
+      "request": {
+        "get_url": "https://www.brcargo.com/NEC_WEB/Tracking/QuickTracking/QuickTrackingGet"
+      },
+      "extract": {
+        "type": "table",
+        "table": {
+          "row_selector": "#br-result tbody tr",
+          "columns": {
+            "arrival_time": "td:nth-child(5)"
+          }
+        }
+      },
+      "capture": {
+        "mode": "steps",
+        "url": "https://www.brcargo.com/NEC_WEB/Tracking/QuickTracking/Index",
+        "steps": [
+          {
+            "action": "fill",
+            "selector": "#QUTR00Prefix",
+            "value": "{code}"
+          },
+          {
+            "action": "fill",
+            "selector": "#QUTR00AWBNo",
+            "value": "{serial}"
+          },
+          {
+            "action": "click",
+            "selector": "#QUTR00btnSearch"
+          },
+          {
+            "action": "wait_for",
+            "selector": "#QUTR00SearchResult"
+          }
+        ],
+        "selector": "#QUTR00SearchResult",
+        "wait_ms": 500,
+        "timeout": 60
+      }
+    },
+    {
+      "code": "731",
+      "name": "厦门航空货运 Xiamen Air Cargo",
+      "enabled": true,
+      "adapter": "xiamenair",
+      "source_url": "https://cargo.xiamenair.com/Cargo/DF/QuerySearch.html",
+      "request": {
+        "api": "https://cargo.xiamenair.com/SearchGoodsTrack/GetCargoBkCY",
+        "dep_city": "XMN",
+        "arr_city": "YVR",
+        "arrival_tz": "UTC-8"
+      },
+      "extract": {
+        "type": "table",
+        "table": {
+          "row_selector": "#xm-result tbody tr",
+          "columns": {
+            "arrival_time": "td:nth-child(5)"
+          }
+        }
+      },
+      "capture": {
+        "mode": "steps",
+        "url": "https://cargo.xiamenair.com/Cargo/DF/QuerySearch.html",
+        "steps": [
+          {
+            "action": "eval",
+            "value": "searchGoodsTrack('{code}{serial}','XMN','YVR');"
+          },
+          {
+            "action": "wait_for",
+            "selector": "#tabGrid tr"
+          }
+        ],
+        "wait_for": "#tabGrid tr",
+        "timeout": 30,
+        "full_page": true
+      }
+    },
+    {
+      "code": "784",
+      "name": "中国南方航空 China Southern Cargo",
+      "enabled": true,
+      "adapter": "csair",
+      "source_url": "https://tang.csair.com/EN/WebFace/Tang.WebFace.Cargo/AgentAwbBrower.aspx",
+      "request": {
+        "page_url": "https://tang.csair.com/EN/WebFace/Tang.WebFace.Cargo/AgentAwbBrower.aspx",
+        "budget": 180
+      },
+      "extract": {
+        "type": "table",
+        "table": {
+          "row_selector": "#csair-result tbody tr",
+          "columns": {
+            "arrival_time": "td:nth-child(5)"
+          }
+        }
+      },
+      "capture": {
+        "mode": "auto",
+        "autofill": false,
+        "prepare": "csair",
+        "wait_for": "#ctl00_ContentPlaceHolder1_gvCargoState",
+        "full_page": true,
+        "timeout": 240
+      }
+    },
+    {
+      "code": "838",
+      "name": "西捷货运 WestJet Cargo",
+      "enabled": true,
+      "adapter": "westjet",
+      "source_url": "https://westjet.smartkargo.com/FrmAWBTracking.aspx",
+      "request": {
+        "page": "https://westjet.smartkargo.com/FrmAWBTracking.aspx"
+      },
+      "extract": {
+        "type": "table",
+        "table": {
+          "row_selector": "#gvBkAcInfo tr",
+          "columns": {
+            "arrival_time": "td:nth-child(6)"
+          }
+        }
+      },
+      "capture": {
+        "mode": "auto",
+        "wait_ms": 4000,
+        "full_page": true
+      }
+    },
+    {
+      "code": "932",
+      "name": "维珍大西洋货运 Virgin Atlantic Cargo",
+      "enabled": true,
+      "adapter": "virgin",
+      "source_url": "https://myvs.virginatlanticcargo.com/app/offerandorder/#/shipments/list?type=D&values={code}{serial}",
+      "request": {
+        "base_url": "https://myvs.virginatlanticcargo.com",
+        "page_url": "https://myvs.virginatlanticcargo.com/app/offerandorder/#/shipments/list?type=D&values={code}{serial}",
+        "timeout": 30,
+        "budget": 120
+      },
+      "extract": {
+        "type": "table",
+        "table": {
+          "row_selector": "#vs-result tbody tr",
+          "take": "last",
+          "columns": {
+            "flight_no": "td:nth-child(1)",
+            "origin": "td:nth-child(2)",
+            "departure_time": "td:nth-child(3)",
+            "destination": "td:nth-child(4)",
+            "arrival_time": "td:nth-child(5)",
+            "status": "td:nth-child(6)"
+          }
+        }
+      },
+      "capture": {
+        "mode": "auto",
+        "url": "https://myvs.virginatlanticcargo.com/app/offerandorder/#/shipments/list?type=D&values={code}{serial}",
+        "autofill": false,
+        "steps": [
+          {
+            "action": "click_text",
+            "selector": "button",
+            "value": "Tracking Details",
+            "avoid_text": "cancelled",
+            "skip_on_absent": true
+          }
+        ],
+        "wait_for_text": "Milestones",
+        "full_page": true,
+        "wait_ms": 3000,
+        "timeout": 240
+      }
+    },
+    {
+      "code": "999",
+      "name": "中国国际货运航空 Air China Cargo",
+      "enabled": true,
+      "adapter": "airchina",
+      "source_url": "https://www.airchinacargo.com/cargo_en/gzcx/hkyd/list/index_pc.html",
+      "request": {
+        "page_url": "https://www.airchinacargo.com/cargo_en/gzcx/hkyd/list/index_pc.html",
+        "max_captcha_attempts": 8,
+        "timeout": 70,
+        "budget": 240
+      },
+      "extract": {
+        "type": "table",
+        "table": {
+          "row_selector": "#ca-result tbody tr",
+          "columns": {
+            "arrival_time": "td:nth-child(5)"
+          }
+        }
+      },
+      "capture": {
+        "mode": "auto",
+        "autofill": false,
+        "prepare": "airchina",
+        "wait_for": ".waybill-result",
+        "full_page": true,
+        "timeout": 180
+      }
+    }
+  ]
+}

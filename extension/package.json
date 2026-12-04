@@ -1,0 +1,9 @@
+{
+  "name": "arrival-tracker-extension",
+  "private": true,
+  "type": "module",
+  "description": "航司落地时间查询 · 浏览器插件（MV3，无构建步骤）",
+  "scripts": {
+    "test": "node --test"
+  }
+}

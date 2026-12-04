@@ -1,0 +1,612 @@
+{
+  "trackingResponse": {
+    "bookingInfo": {
+      "segments": [
+        {
+          "aircraft": "789",
+          "bookingStatus": "KK",
+          "destination": {
+            "station": "YVR"
+          },
+          "flightInfo": {
+            "arrival": {
+              "time": "06:30"
+            },
+            "date": "2026-11-20",
+            "departure": {
+              "time": "11:01"
+            },
+            "flight": "AC008",
+            "fstat": "F"
+          },
+          "origin": {
+            "station": "HKG"
+          },
+          "requiredSpace": {
+            "pieces": 74,
+            "volume": 8.5,
+            "weight": 817
+          }
+        },
+        {
+          "aircraft": "77W",
+          "bookingStatus": "RE",
+          "destination": {
+            "station": "YYZ"
+          },
+          "flightInfo": {
+            "arrival": {
+              "time": "06:50"
+            },
+            "date": "2026-11-21",
+            "departure": {
+              "time": "00:54"
+            },
+            "flight": "AC128",
+            "fstat": "F"
+          },
+          "origin": {
+            "station": "YVR"
+          },
+          "requiredSpace": {
+            "pieces": 74,
+            "volume": 6.6,
+            "weight": 817
+          }
+        }
+      ]
+    },
+    "flightinfo": {
+      "segments": [
+        {
+          "flight": "AC008",
+          "legs": [
+            {
+              "destination": {
+                "inTime": {
+                  "date": "2026-11-20",
+                  "time": "06:37"
+                },
+                "onTime": {
+                  "date": "2026-11-20",
+                  "time": "06:30"
+                },
+                "schedule": {
+                  "date": "2026-11-20",
+                  "time": "07:15"
+                },
+                "station": "YVR",
+                "status": "Early"
+              },
+              "origin": {
+                "offTime": {
+                  "date": "2026-11-20",
+                  "time": "11:01"
+                },
+                "outTime": {
+                  "date": "2026-11-20",
+                  "time": "10:44"
+                },
+                "schedule": {
+                  "date": "2026-11-20",
+                  "time": "10:45"
+                },
+                "station": "HKG",
+                "status": "On Time"
+              }
+            }
+          ]
+        },
+        {
+          "flight": "AC128",
+          "legs": [
+            {
+              "destination": {
+                "inTime": {
+                  "date": "2026-11-21",
+                  "time": "06:58"
+                },
+                "onTime": {
+                  "date": "2026-11-21",
+                  "time": "06:50"
+                },
+                "schedule": {
+                  "date": "2026-11-21",
+                  "time": "06:52"
+                },
+                "station": "YYZ",
+                "status": "Late"
+              },
+              "origin": {
+                "offTime": {
+                  "date": "2026-11-21",
+                  "time": "00:54"
+                },
+                "outTime": {
+                  "date": "2026-11-21",
+                  "time": "00:25"
+                },
+                "schedule": {
+                  "date": "2026-11-21",
+                  "time": "00:25"
+                },
+                "station": "YVR",
+                "status": "On Time"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "shipmentDetails": {
+      "awb": "01424865153",
+      "awbInfo": {
+        "packageDetails": {
+          "chargeableWeight": 817,
+          "description": "CLVS PROGRAM GOODS ACI EXPEMPT",
+          "grossWeight": 817,
+          "pieces": 74,
+          "rotatable": false,
+          "stackable": false
+        },
+        "product": "AFR",
+        "value": {
+          "declaredForCustoms": "NCV",
+          "declaredForInsurance": "NVD",
+          "hasDeclaredValue": false,
+          "insuranceAmount": "XXX"
+        },
+        "volumeUnit": "MC",
+        "weightUnit": "KG"
+      },
+      "customsInfo": {
+        "ecaDone": "Y",
+        "inbond": "Y",
+        "pnaMessage": "Y",
+        "station": "YYZ"
+      },
+      "dateTime": {
+        "storageStart": {
+          "date": "2026-11-24",
+          "time": "00:01"
+        },
+        "timeOfAvailability": {
+          "date": "2026-11-21",
+          "time": "12:52"
+        }
+      },
+      "routing": {
+        "destination": {
+          "carrier": "AC",
+          "station": "YYZ"
+        },
+        "origin": {
+          "station": "HKG"
+        },
+        "transfer": [
+          {
+            "carrier": "AC",
+            "station": "YVR"
+          }
+        ]
+      }
+    },
+    "statusHistory": [
+      {
+        "statusDetail": {
+          "current": "FOH",
+          "date": "2026-11-20",
+          "location": "HKGFMXH",
+          "pieces": "74",
+          "stationCode": "HKG",
+          "stationName": "HONG KONG INTL ARP",
+          "time": "03:41",
+          "weight": 817
+        },
+        "utc": {
+          "date": "2026-11-19",
+          "time": "19:41"
+        }
+      },
+      {
+        "statusDetail": {
+          "current": "RCS",
+          "date": "2026-11-20",
+          "location": "2MODULE",
+          "pieces": "74",
+          "stationCode": "HKG",
+          "stationName": "HONG KONG INTL ARP",
+          "time": "06:51",
+          "weight": 817
+        },
+        "utc": {
+          "date": "2026-11-19",
+          "time": "22:51"
+        }
+      },
+      {
+        "statusDetail": {
+          "current": "PRE",
+          "date": "2026-11-20",
+          "flight": "AC008/20NOV26",
+          "location": "PMC53436R7",
+          "offloadStation": "YVR",
+          "offloadStationName": "VANCOUVER",
+          "pieces": "74",
+          "stationCode": "HKG",
+          "stationName": "HONG KONG INTL ARP",
+          "time": "09:15",
+          "weight": 817
+        },
+        "utc": {
+          "date": "2026-11-20",
+          "time": "01:15"
+        }
+      },
+      {
+        "statusDetail": {
+          "current": "MAN",
+          "date": "2026-11-20",
+          "flight": "AC008/20NOV26",
+          "location": "PMC53436R7",
+          "offloadStation": "YVR",
+          "offloadStationName": "VANCOUVER",
+          "pieces": "74",
+          "stationCode": "HKG",
+          "stationName": "HONG KONG INTL ARP",
+          "time": "09:15",
+          "weight": 817
+        },
+        "utc": {
+          "date": "2026-11-20",
+          "time": "01:15"
+        }
+      },
+      {
+        "statusDetail": {
+          "current": "DEP",
+          "date": "2026-11-20",
+          "flight": "AC008/20NOV26",
+          "location": "HKGFMXH",
+          "offloadStation": "YVR",
+          "offloadStationName": "VANCOUVER",
+          "pieces": "74",
+          "stationCode": "HKG",
+          "stationName": "HONG KONG INTL ARP",
+          "time": "11:04",
+          "weight": 817
+        },
+        "utc": {
+          "date": "2026-11-20",
+          "time": "03:04"
+        }
+      },
+      {
+        "statusDetail": {
+          "current": "DEP",
+          "date": "2026-11-20",
+          "flight": "AC008/20NOV26",
+          "location": "PMC53436R7",
+          "offloadStation": "YVR",
+          "offloadStationName": "VANCOUVER",
+          "pieces": "74",
+          "stationCode": "HKG",
+          "stationName": "HONG KONG INTL ARP",
+          "time": "11:46",
+          "weight": 817
+        },
+        "utc": {
+          "date": "2026-11-20",
+          "time": "03:46"
+        }
+      },
+      {
+        "statusDetail": {
+          "current": "FAR",
+          "date": "2026-11-20",
+          "flight": "AC008/20NOV26",
+          "location": "PMC53436R7",
+          "pieces": "74",
+          "stationCode": "YVR",
+          "stationName": "VANCOUVER",
+          "time": "06:30",
+          "weight": 817
+        },
+        "utc": {
+          "date": "2026-11-20",
+          "time": "13:30"
+        }
+      },
+      {
+        "statusDetail": {
+          "current": "ULB",
+          "date": "2026-11-20",
+          "location": "ZONE2",
+          "pieces": "74",
+          "stationCode": "YVR",
+          "stationName": "VANCOUVER",
+          "time": "08:02",
+          "weight": 817
+        },
+        "utc": {
+          "date": "2026-11-20",
+          "time": "15:02"
+        }
+      },
+      {
+        "statusDetail": {
+          "current": "PRE",
+          "date": "2026-11-20",
+          "location": "PMC12661R9",
+          "offloadStation": "YYZ",
+          "offloadStationName": "TORONTO:LB PEARSON",
+          "pieces": "14",
+          "stationCode": "YVR",
+          "stationName": "VANCOUVER",
+          "time": "08:46",
+          "weight": 154.6
+        },
+        "utc": {
+          "date": "2026-11-20",
+          "time": "15:46"
+        }
+      },
+      {
+        "statusDetail": {
+          "current": "AWA",
+          "date": "2026-11-20",
+          "flight": "AC008/20NOV26",
+          "pieces": "74",
+          "stationCode": "YVR",
+          "stationName": "VANCOUVER",
+          "time": "08:52",
+          "weight": 817
+        },
+        "utc": {
+          "date": "2026-11-20",
+          "time": "15:52"
+        }
+      },
+      {
+        "statusDetail": {
+          "current": "PRE",
+          "date": "2026-11-20",
+          "location": "PMC13502R7",
+          "offloadStation": "YYZ",
+          "offloadStationName": "TORONTO:LB PEARSON",
+          "pieces": "60",
+          "stationCode": "YVR",
+          "stationName": "VANCOUVER",
+          "time": "08:52",
+          "weight": 662.4
+        },
+        "utc": {
+          "date": "2026-11-20",
+          "time": "15:52"
+        }
+      },
+      {
+        "statusDetail": {
+          "current": "MAN",
+          "date": "2026-11-20",
+          "flight": "AC122/20NOV26",
+          "location": "PMC12661R9",
+          "offloadStation": "YYZ",
+          "offloadStationName": "TORONTO:LB PEARSON",
+          "pieces": "14",
+          "stationCode": "YVR",
+          "stationName": "VANCOUVER",
+          "time": "08:53",
+          "weight": 154.6
+        },
+        "utc": {
+          "date": "2026-11-20",
+          "time": "15:53"
+        }
+      },
+      {
+        "statusDetail": {
+          "current": "MAN",
+          "date": "2026-11-20",
+          "flight": "AC114/20NOV26",
+          "location": "PMC13502R7",
+          "offloadStation": "YYZ",
+          "offloadStationName": "TORONTO:LB PEARSON",
+          "pieces": "60",
+          "stationCode": "YVR",
+          "stationName": "VANCOUVER",
+          "time": "09:03",
+          "weight": 662.4
+        },
+        "utc": {
+          "date": "2026-11-20",
+          "time": "16:03"
+        }
+      },
+      {
+        "statusDetail": {
+          "current": "DEP",
+          "date": "2026-11-20",
+          "flight": "AC114/20NOV26",
+          "location": "PMC13502R7",
+          "offloadStation": "YYZ",
+          "offloadStationName": "TORONTO:LB PEARSON",
+          "pieces": "60",
+          "stationCode": "YVR",
+          "stationName": "VANCOUVER",
+          "time": "14:10",
+          "weight": 662.4
+        },
+        "utc": {
+          "date": "2026-11-20",
+          "time": "21:10"
+        }
+      },
+      {
+        "statusDetail": {
+          "current": "DEP",
+          "date": "2026-11-20",
+          "flight": "AC122/20NOV26",
+          "location": "PMC12661R9",
+          "offloadStation": "YYZ",
+          "offloadStationName": "TORONTO:LB PEARSON",
+          "pieces": "14",
+          "stationCode": "YVR",
+          "stationName": "VANCOUVER",
+          "time": "19:43",
+          "weight": 154.6
+        },
+        "utc": {
+          "date": "2026-11-21",
+          "time": "02:43"
+        }
+      },
+      {
+        "statusDetail": {
+          "current": "FAR",
+          "date": "2026-11-20",
+          "flight": "AC114/20NOV26",
+          "location": "PMC13502R7",
+          "pieces": "60",
+          "stationCode": "YYZ",
+          "stationName": "TORONTO:LB PEARSON",
+          "time": "20:03",
+          "weight": 662.4
+        },
+        "utc": {
+          "date": "2026-11-21",
+          "time": "01:03"
+        }
+      },
+      {
+        "statusDetail": {
+          "current": "AWA",
+          "date": "2026-11-21",
+          "flight": "AC114/20NOV26",
+          "pieces": "74",
+          "stationCode": "YYZ",
+          "stationName": "TORONTO:LB PEARSON",
+          "time": "01:27",
+          "weight": 817
+        },
+        "utc": {
+          "date": "2026-11-21",
+          "time": "06:27"
+        }
+      },
+      {
+        "statusDetail": {
+          "current": "FAR",
+          "date": "2026-11-21",
+          "flight": "AC122/20NOV26",
+          "location": "PMC12661R9",
+          "pieces": "14",
+          "stationCode": "YYZ",
+          "stationName": "TORONTO:LB PEARSON",
+          "time": "01:28",
+          "weight": 154.6
+        },
+        "utc": {
+          "date": "2026-11-21",
+          "time": "06:28"
+        }
+      },
+      {
+        "statusDetail": {
+          "current": "ULB",
+          "date": "2026-11-21",
+          "location": "1WKS02",
+          "pieces": "60",
+          "stationCode": "YYZ",
+          "stationName": "TORONTO:LB PEARSON",
+          "time": "04:32",
+          "weight": 662.4
+        },
+        "utc": {
+          "date": "2026-11-21",
+          "time": "09:32"
+        }
+      },
+      {
+        "statusDetail": {
+          "current": "ULB",
+          "date": "2026-11-21",
+          "location": "1WKS05",
+          "pieces": "14",
+          "stationCode": "YYZ",
+          "stationName": "TORONTO:LB PEARSON",
+          "time": "13:31",
+          "weight": 154.6
+        },
+        "utc": {
+          "date": "2026-11-21",
+          "time": "18:31"
+        }
+      },
+      {
+        "statusDetail": {
+          "current": "NFD",
+          "date": "2026-11-21",
+          "location": "3BA",
+          "pieces": "60",
+          "stationCode": "YYZ",
+          "stationName": "TORONTO:LB PEARSON",
+          "time": "13:54",
+          "weight": 662.4
+        },
+        "utc": {
+          "date": "2026-11-21",
+          "time": "18:54"
+        }
+      },
+      {
+        "statusDetail": {
+          "current": "NFD",
+          "date": "2026-11-21",
+          "location": "3BA",
+          "pieces": "14",
+          "stationCode": "YYZ",
+          "stationName": "TORONTO:LB PEARSON",
+          "time": "13:54",
+          "weight": 154.6
+        },
+        "utc": {
+          "date": "2026-11-21",
+          "time": "18:54"
+        }
+      },
+      {
+        "statusDetail": {
+          "current": "FBW",
+          "date": "2026-11-22",
+          "location": "3BA",
+          "pieces": "60",
+          "stationCode": "YYZ",
+          "stationName": "TORONTO:LB PEARSON",
+          "time": "15:53",
+          "weight": 662.4
+        },
+        "utc": {
+          "date": "2026-11-22",
+          "time": "20:53"
+        }
+      },
+      {
+        "statusDetail": {
+          "current": "FBW",
+          "date": "2026-11-22",
+          "location": "3BA",
+          "pieces": "14",
+          "stationCode": "YYZ",
+          "stationName": "TORONTO:LB PEARSON",
+          "time": "15:53",
+          "weight": 154.6
+        },
+        "utc": {
+          "date": "2026-11-22",
+          "time": "20:53"
+        }
+      }
+    ]
+  }
+}

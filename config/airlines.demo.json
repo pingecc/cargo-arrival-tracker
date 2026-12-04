@@ -1,0 +1,55 @@
+{
+  "version": 1,
+  "airlines": [
+    {
+      "code": "888",
+      "name": "演示航空 Demo Air",
+      "enabled": true,
+      "adapter": "demo",
+      "source_url": "/demo/track/{code}/{awb}",
+      "request": {
+        "url": "http://demo.local/demo/track/{code}/{awb}"
+      },
+      "extract": {
+        "type": "table",
+        "table": {
+          "row_selector": "#flight-table tbody tr",
+          "take": "last",
+          "columns": {
+            "flight_no": "td:nth-child(1)",
+            "origin": "td:nth-child(2)",
+            "departure_time": "td:nth-child(3)",
+            "destination": "td:nth-child(4)",
+            "arrival_time": "td:nth-child(5)",
+            "status": "td:nth-child(6)"
+          }
+        }
+      }
+    },
+    {
+      "code": "777",
+      "name": "示例货运航空 Sample Cargo",
+      "enabled": true,
+      "adapter": "demo",
+      "source_url": "/demo/track/{code}/{awb}",
+      "request": {
+        "url": "http://demo.local/demo/track/{code}/{awb}"
+      },
+      "extract": {
+        "type": "table",
+        "table": {
+          "row_selector": "#flight-table tbody tr",
+          "take": "last",
+          "columns": {
+            "flight_no": "td:nth-child(1)",
+            "origin": "td:nth-child(2)",
+            "departure_time": "td:nth-child(3)",
+            "destination": "td:nth-child(4)",
+            "arrival_time": "td:nth-child(5)",
+            "status": "td:nth-child(6)"
+          }
+        }
+      }
+    }
+  ]
+}

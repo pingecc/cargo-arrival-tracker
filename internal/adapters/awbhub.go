@@ -1,0 +1,537 @@
+package adapters
+
+// AWBHub 聚合追踪（https://awbhub.com/zh-cn/track/{awb}）。
+//
+// 第三方站点，不需要登录，一页里有航段、航班、起降时间、货量和状态。
+// 它只作为「兜底」：航司自己的适配器查不到 / 被风控拦住时，再试一次。
+//
+// 注意：AWBHub 是 Next.js 应用，服务端 HTML 里航班单元格还在 <template> 里，
+// 由前端水合后才拼成完整表格，所以纯 HTTP 抓到的 HTML 解析不到航班。
+// 这里的顺序是：
+//  1) 先试普通 HTTP（将来改版成服务端渲染就能直接用，也省一个浏览器）；
+//  2) 解析不到时用无头浏览器打开页面，按真实 DOM 取「航班」表的单元格。
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"log"
+	"net/http"
+	"net/url"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/PuerkitoBio/goquery"
+	"github.com/go-rod/rod"
+	"github.com/go-rod/rod/lib/launcher"
+	"github.com/go-rod/rod/lib/proto"
+
+	"arrivaltracker/internal/config"
+	"arrivaltracker/internal/rules"
+)
+
+// awbhubBaseURL 便于测试替换。
+var awbhubBaseURL = "https://awbhub.com"
+
+var (
+	awbhubFlightRe     = regexp.MustCompile(`^([A-Z0-9]{2,3}\s?\d{1,4})\b`)
+	awbhubAirportRe    = regexp.MustCompile(`\b[A-Z]{3}\b`)
+	awbhubNotFoundRe   = regexp.MustCompile(`(?i)未找到|没有找到|无此运单|暂无|无数据|未查询到|no\s+data|no\s+results|not\s*found`)
+	awbhubPiecesRe     = regexp.MustCompile(`(\d+)\s*件\s*/\s*([\d.]+)\s*kg`)
+	awbhubPiecesOnlyRe = regexp.MustCompile(`(\d+)\s*件`)
+	awbhubBatchRe      = regexp.MustCompile(`批次\s*(\d+)\s*/\s*(\d+)`)
+)
+
+// AWBHubAdapter 用 HTTP + 兜底无头浏览器抓 AWBHub 的追踪页。
+type AWBHubAdapter struct {
+	client *http.Client
+
+	mu       sync.Mutex
+	browser  *rod.Browser
+	launcher *launcher.Launcher
+	profile  string
+}
+
+// NewAWBHubAdapter 构造兜底适配器。
+func NewAWBHubAdapter() *AWBHubAdapter {
+	return &AWBHubAdapter{client: NewClient(25*time.Second, false)}
+}
+
+// Close 释放兜底浏览器。
+func (a *AWBHubAdapter) Close() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.browser != nil {
+		_ = a.browser.Close()
+		a.browser = nil
+	}
+	if a.launcher != nil {
+		a.launcher.Kill()
+		a.launcher = nil
+	}
+}
+
+// AWBHubTrackURL 构造 AWBHub 的追踪页地址。
+//
+// 查询兜底和截图兜底都用同一套地址，站点换域名时只改 awbhubBaseURL。
+func AWBHubTrackURL(awbNumber string) string {
+	return strings.TrimRight(awbhubBaseURL, "/") + "/zh-cn/track/" + url.PathEscape(awbNumber)
+}
+
+// Fetch 抓取并解析 AWBHub 页面，直接给出规范化记录。
+func (a *AWBHubAdapter) Fetch(ctx context.Context, rule *rules.Rule, awbNumber string) (*FetchResult, error) {
+	target := AWBHubTrackURL(awbNumber)
+
+	// 1) 先用普通 HTTP：便宜，站点将来若改成服务端渲染就能直接命中
+	if records, found, err := a.fetchHTTP(ctx, target); err == nil {
+		if found && len(records) > 0 {
+			return &FetchResult{URL: target, StatusCode: http.StatusOK, Records: records}, nil
+		}
+	}
+
+	// 2) 再开无头浏览器，按水合后的 DOM 取数
+	records, found, err := a.fetchBrowser(ctx, target, awbNumber)
+	if err != nil {
+		return nil, err
+	}
+	if !found {
+		return nil, Errorf("AWBHub 没有 %s 的追踪数据", awbNumber)
+	}
+	if len(records) == 0 {
+		return nil, Errorf("AWBHub 页面没有解析到航班段")
+	}
+	return &FetchResult{URL: target, StatusCode: http.StatusOK, Records: records}, nil
+}
+
+func (a *AWBHubAdapter) fetchHTTP(ctx context.Context, target string) ([]map[string]any, bool, error) {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	if err != nil {
+		return nil, false, err
+	}
+	headers := DefaultHeaders()
+	headers["Accept"] = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+	headers["Accept-Language"] = "zh-CN,zh;q=0.9,en;q=0.8"
+	headers["Referer"] = strings.TrimRight(awbhubBaseURL, "/") + "/zh-cn/track"
+	for key, value := range headers {
+		request.Header.Set(key, value)
+	}
+	response, err := a.client.Do(request)
+	if err != nil {
+		return nil, false, Errorf("访问 AWBHub 失败：%v", err)
+	}
+	defer func() { _ = response.Body.Close() }()
+	if response.StatusCode != http.StatusOK {
+		return nil, false, Errorf("AWBHub 返回 HTTP %d", response.StatusCode)
+	}
+	raw, err := io.ReadAll(io.LimitReader(response.Body, 4<<20))
+	if err != nil {
+		return nil, false, Errorf("读取 AWBHub 页面失败：%v", err)
+	}
+	doc, err := goquery.NewDocumentFromReader(strings.NewReader(string(raw)))
+	if err != nil {
+		return nil, false, Errorf("解析 AWBHub 页面失败：%v", err)
+	}
+	return ParseAWBHub(doc, string(raw))
+}
+
+// rod 的 Eval 会把字符串当函数体调用，这里必须是函数表达式，不能是 IIFE。
+const awbhubExtractJS = `() => {
+  const tables = [...document.querySelectorAll('table')];
+  const table = tables.find((el) => /航班/.test(el.innerText || '') && /起飞时间/.test(el.innerText || ''));
+  const rows = [];
+  if (table) {
+    for (const tr of table.querySelectorAll('tbody tr')) {
+      const cells = [...tr.querySelectorAll('td')].map((td) =>
+        (td.innerText || '').replace(/\s+/g, ' ').trim());
+      if (cells.length >= 3) rows.push(cells);
+    }
+  }
+  const body = document.body;
+  return JSON.stringify({
+    text: body ? (body.innerText || '').replace(/\s+/g, ' ').slice(0, 8000) : '',
+    rows,
+  });
+}`
+
+func (a *AWBHubAdapter) ensureBrowser() (*rod.Browser, error) {
+	if a.browser != nil {
+		if _, err := a.browser.Version(); err == nil {
+			return a.browser, nil
+		}
+		_ = a.browser.Close()
+		a.browser, a.launcher = nil, nil
+	}
+	binary, err := browserBinary()
+	if err != nil {
+		return nil, err
+	}
+	if a.profile == "" {
+		base := "."
+		if settings := config.Get(); settings != nil && strings.TrimSpace(settings.BaseDir) != "" {
+			base = settings.BaseDir
+		}
+		a.profile = filepath.Join(base, "data", "browser", "awbhub")
+	}
+	browser, controller, err := launchChrome(binary, a.profile, true, "")
+	if err != nil {
+		return nil, Errorf("启动兜底浏览器失败：%v", err)
+	}
+	a.browser, a.launcher = browser, controller
+	return browser, nil
+}
+
+func (a *AWBHubAdapter) fetchBrowser(ctx context.Context, target, awbNumber string) ([]map[string]any, bool, error) {
+	a.mu.Lock()
+	browser, err := a.ensureBrowser()
+	a.mu.Unlock()
+	if err != nil {
+		return nil, false, err
+	}
+
+	page, err := browser.Page(proto.TargetCreateTarget{URL: "about:blank"})
+	if err != nil {
+		return nil, false, Errorf("打开 AWBHub 页面失败：%v", err)
+	}
+	defer func() { _ = page.Close() }()
+	page = page.Context(ctx).Timeout(60 * time.Second)
+
+	if err := page.Navigate(target); err != nil {
+		return nil, false, Errorf("打开 AWBHub 失败：%v", err)
+	}
+	_ = page.WaitLoad()
+
+	deadline := time.Now().Add(35 * time.Second)
+	var lastText string
+	var lastRows [][]string
+	loggedWait := false
+	for time.Now().Before(deadline) {
+		if err := ctx.Err(); err != nil {
+			return nil, false, err
+		}
+		raw, evalErr := page.Eval(awbhubExtractJS)
+		if evalErr != nil {
+			if !loggedWait {
+				log.Printf("AWBHub 取数等待：%v", evalErr)
+				loggedWait = true
+			}
+			if !sleepWithContext(page.GetContext(), 800*time.Millisecond) {
+				break
+			}
+			continue
+		}
+		var payload struct {
+			Text string     `json:"text"`
+			Rows [][]string `json:"rows"`
+		}
+		if json.Unmarshal([]byte(raw.Value.Str()), &payload) == nil {
+			lastText, lastRows = payload.Text, payload.Rows
+			if legs := awbhubParseRows(payload.Rows); len(legs) > 0 {
+				return awbhubBuildRecord(legs, payload.Text), true, nil
+			}
+			if awbhubNotFoundRe.MatchString(payload.Text) {
+				return nil, false, nil
+			}
+		}
+		if !sleepWithContext(page.GetContext(), 700*time.Millisecond) {
+			break
+		}
+	}
+	if legs := awbhubParseRows(lastRows); len(legs) > 0 {
+		return awbhubBuildRecord(legs, lastText), true, nil
+	}
+	if strings.TrimSpace(lastText) == "" || len(strings.TrimSpace(lastText)) < 20 {
+		return nil, false, nil
+	}
+	if awbhubNotFoundRe.MatchString(lastText) {
+		return nil, false, nil
+	}
+	// 等满超时仍只有加载提示/空壳：按「没有可用数据」处理，避免误报成解析失败
+	log.Printf("AWBHub %s 未取到航班数据（页面仍在加载或该运单无数据）", awbNumber)
+	return nil, false, nil
+}
+
+// ParseAWBHub 从 AWBHub 页面解析出一条记录（整票一个批次，落地取末段）。
+// found=false 表示页面上明确写了「没有找到」。
+func ParseAWBHub(doc *goquery.Document, pageHTML string) ([]map[string]any, bool, error) {
+	if doc == nil {
+		return nil, false, Errorf("AWBHub 页面为空")
+	}
+	pageText := awbhubVisibleText(doc)
+	if strings.TrimSpace(pageText) == "" || len(strings.TrimSpace(pageText)) < 20 {
+		// 空壳页（AWBHub 对这个运单没有数据时就是这样）按「没有数据」处理
+		return nil, false, nil
+	}
+	if awbhubNotFoundRe.MatchString(pageText) {
+		return nil, false, nil
+	}
+	table := awbhubMovementTable(doc)
+	if table == nil {
+		return nil, false, Errorf("AWBHub 页面没有航班表")
+	}
+	rows := make([][]string, 0, 8)
+	table.Find("tbody tr").Each(func(_ int, row *goquery.Selection) {
+		cells := make([]string, 0, 8)
+		row.Find("td").Each(func(_ int, cell *goquery.Selection) {
+			cells = append(cells, strings.Join(strings.Fields(cell.Text()), " "))
+		})
+		if len(cells) >= 3 {
+			rows = append(rows, cells)
+		}
+	})
+	legs := awbhubParseRows(rows)
+	if len(legs) == 0 {
+		return nil, false, Errorf("AWBHub 页面没有解析到航班段")
+	}
+	return awbhubBuildRecord(legs, pageText), true, nil
+}
+
+type awbhubLeg struct {
+	flightNo    string
+	origin      string
+	destination string
+	departure   string
+	arrival     string
+	arrivalKind string
+	status      string
+	pieces      int
+	batchLabel  string
+}
+
+func awbhubParseRows(rows [][]string) []awbhubLeg {
+	legs := make([]awbhubLeg, 0, len(rows))
+	for _, cells := range rows {
+		rowText := strings.Join(cells, " ")
+		flightNo := ""
+		if len(cells) > 0 {
+			if match := awbhubFlightRe.FindStringSubmatch(cells[0]); match != nil {
+				flightNo = match[1]
+			}
+		}
+		if flightNo == "" {
+			if match := awbhubFlightRe.FindStringSubmatch(rowText); match != nil {
+				flightNo = match[1]
+			}
+		}
+		if flightNo == "" {
+			continue
+		}
+		item := awbhubLeg{
+			flightNo: strings.ReplaceAll(flightNo, " ", ""),
+			status:   awbhubStatusLabel(cellAt(cells, 6)),
+		}
+		if airports := awbhubAirportRe.FindAllString(cellAt(cells, 1), -1); len(airports) > 0 {
+			item.origin = airports[0]
+			item.destination = airports[len(airports)-1]
+		}
+		item.departure, _ = awbhubPickTime(cellAt(cells, 2), "ATD", "ETD", "STD")
+		item.arrival, item.arrivalKind = awbhubPickTime(cellAt(cells, 3), "ATA", "ETA", "STA")
+		item.arrivalKind = awbhubKind(item.arrivalKind)
+		if item.arrival == "" {
+			item.arrival, _ = awbhubPickTime(rowText, "ATA", "ETA", "STA")
+		}
+		if pieceMatch := awbhubPiecesRe.FindStringSubmatch(rowText); pieceMatch != nil {
+			item.pieces, _ = strconv.Atoi(pieceMatch[1])
+		} else if pieceMatch := awbhubPiecesOnlyRe.FindStringSubmatch(rowText); pieceMatch != nil {
+			item.pieces, _ = strconv.Atoi(pieceMatch[1])
+		}
+		if batchMatch := awbhubBatchRe.FindStringSubmatch(rowText); batchMatch != nil {
+			item.batchLabel = batchMatch[1] + "/" + batchMatch[2]
+		}
+		legs = append(legs, item)
+	}
+	return legs
+}
+
+func awbhubBuildRecord(legs []awbhubLeg, pageText string) []map[string]any {
+	if len(legs) == 0 {
+		return nil
+	}
+	first := legs[0]
+	status := awbhubOverallStatus(pageText)
+
+	// 分批票：AWBHub 用「批次 k/n」标注后段航班的货量，一批一条记录
+	batches := make([]awbhubLeg, 0, 2)
+	for _, item := range legs {
+		if item.batchLabel != "" {
+			batches = append(batches, item)
+		}
+	}
+	if len(batches) > 0 {
+		records := make([]map[string]any, 0, len(batches))
+		for _, batch := range batches {
+			flightNumbers := first.flightNo
+			if batch.flightNo != "" && batch.flightNo != first.flightNo {
+				flightNumbers += "/" + batch.flightNo
+			}
+			record := map[string]any{
+				"flight_no":      flightNumbers,
+				"origin":         first.origin,
+				"destination":    batch.destination,
+				"departure_time": first.departure,
+				"arrival_time":   batch.arrival,
+				"arrival_kind":   batch.arrivalKind,
+				"status":         firstNonEmptyString(status, batch.status, first.status),
+				"batch_label":    batch.batchLabel,
+			}
+			if batch.pieces > 0 {
+				record["pieces"] = batch.pieces
+			}
+			records = append(records, record)
+		}
+		return records
+	}
+
+	last := legs[len(legs)-1]
+	flightNumbers := make([]string, 0, len(legs))
+	for _, item := range legs {
+		flightNumbers = append(flightNumbers, item.flightNo)
+	}
+	pieces := 0
+	if match := awbhubPiecesRe.FindStringSubmatch(pageText); match != nil {
+		pieces, _ = strconv.Atoi(match[1])
+	}
+	if pieces == 0 {
+		pieces = last.pieces
+	}
+	if status == "" {
+		status = last.status
+	}
+	record := map[string]any{
+		"flight_no":      strings.Join(flightNumbers, "/"),
+		"origin":         first.origin,
+		"destination":    last.destination,
+		"departure_time": first.departure,
+		"arrival_time":   last.arrival,
+		"arrival_kind":   last.arrivalKind,
+		"status":         status,
+	}
+	if pieces > 0 {
+		record["pieces"] = pieces
+	}
+	return []map[string]any{record}
+}
+
+func firstNonEmptyString(values ...string) string {
+	for _, value := range values {
+		if strings.TrimSpace(value) != "" {
+			return value
+		}
+	}
+	return ""
+}
+
+// awbhubVisibleText 只取页面上看得见的文字。
+// Next.js 会把整页数据塞进 <script>，直接 doc.Text() 会命中模板里的「未找到」等字样。
+func awbhubVisibleText(doc *goquery.Document) string {
+	body := doc.Find("body").Clone()
+	if body.Length() == 0 {
+		body = doc.Selection.Clone()
+	}
+	body.Find("script,style,template,noscript").Remove()
+	return strings.Join(strings.Fields(body.Text()), " ")
+}
+
+func awbhubMovementTable(doc *goquery.Document) *goquery.Selection {
+	var found *goquery.Selection
+	doc.Find("table").EachWithBreak(func(_ int, table *goquery.Selection) bool {
+		head := strings.Join(strings.Fields(table.Find("thead").Text()), " ")
+		if head == "" {
+			head = strings.Join(strings.Fields(table.Text()), " ")
+		}
+		if strings.Contains(head, "航班") && strings.Contains(head, "起飞时间") {
+			found = table
+			return false
+		}
+		return true
+	})
+	return found
+}
+
+// awbhubPickTime 依次尝试 ATD/ETD/STD 等标记，返回「日期 时间」和命中的标记。
+// 兼容两种写法：2026-11-20 · 11:04 和 11月20日 · 11:04。
+func awbhubPickTime(text string, markers ...string) (string, string) {
+	for _, marker := range markers {
+		pattern := regexp.MustCompile(`(?i)` + marker +
+			`\s*(?:(\d{4})-(\d{2})-(\d{2})|(\d{1,2})月(\d{1,2})日)(?:\s*[·・]\s*(\d{2}:\d{2}))?`)
+		match := pattern.FindStringSubmatch(text)
+		if match == nil {
+			continue
+		}
+		value := ""
+		if match[1] != "" {
+			value = match[1] + "-" + match[2] + "-" + match[3]
+		} else {
+			month, _ := strconv.Atoi(match[4])
+			day, _ := strconv.Atoi(match[5])
+			year := time.Now().Year()
+			candidate := time.Date(year, time.Month(month), day, 0, 0, 0, 0, time.Local)
+			if candidate.After(time.Now().AddDate(0, 6, 0)) {
+				candidate = time.Date(year-1, time.Month(month), day, 0, 0, 0, 0, time.Local)
+			}
+			value = candidate.Format("2006-01-02")
+		}
+		if match[6] != "" {
+			value += " " + match[6]
+		}
+		return value, marker
+	}
+	return "", ""
+}
+
+// awbhubKind 把 ATD/ETA 之类的标记换算成落地口径。
+func awbhubKind(marker string) string {
+	switch strings.ToUpper(strings.TrimSpace(marker)) {
+	case "ATA", "ATD":
+		return "实际"
+	case "ETA", "ETD":
+		return "预计"
+	case "STA", "STD":
+		return "计划"
+	}
+	return ""
+}
+
+func awbhubStatusLabel(raw string) string {
+	text := strings.TrimSpace(raw)
+	switch {
+	case strings.Contains(text, "已交付"), strings.Contains(text, "已到目的站"), strings.Contains(strings.ToLower(text), "delivered"):
+		return "已交付"
+	case strings.Contains(text, "已到达"), strings.Contains(strings.ToLower(text), "received"), strings.Contains(strings.ToLower(text), "arrived"):
+		return "已到达"
+	case strings.Contains(text, "运输中"), strings.Contains(strings.ToLower(text), "departed"):
+		return "运输中"
+	case strings.Contains(text, "已取消"), strings.Contains(strings.ToLower(text), "cancel"):
+		return "已取消"
+	}
+	return text
+}
+
+func awbhubOverallStatus(pageText string) string {
+	head := pageText
+	if len(head) > 4000 {
+		head = head[:4000]
+	}
+	for _, pair := range [][2]string{
+		{"已交付", "已交付"},
+		{"已到目的站", "已交付"},
+		{"运输中", "运输中"},
+		{"已到达", "已到达"},
+		{"已取消", "已取消"},
+	} {
+		if strings.Contains(head, pair[0]) {
+			return pair[1]
+		}
+	}
+	return ""
+}
+
+func cellAt(cells []string, index int) string {
+	if index < 0 || index >= len(cells) {
+		return ""
+	}
+	return cells[index]
+}
