@@ -170,6 +170,119 @@ export function fileStamp(date = new Date()) {
     `-${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}`
 }
 
+/* ---------------------------------------------------------------- 清关邮件 */
+
+/** 航司数据缺失时留在模板里的占位符，用户可在正文里直接补。 */
+const MAIL_BLANK = '____'
+
+function mailPositive(value) {
+  const number = Number(value)
+  return Number.isFinite(number) && number > 0 ? number : 0
+}
+
+function mailPieces(value, english) {
+  const number = mailPositive(value)
+  const unit = english ? (number === 1 ? 'piece' : 'pieces') : '件'
+  return `${number || MAIL_BLANK} ${unit}`
+}
+
+/** 航司时间（2026-11-13 08:10）→ 邮件里的日期写法；没有时间就只写日期。 */
+function mailWhen(value, english = false) {
+  const raw = String(value ?? '').trim()
+  const matched = /^(\d{4}-\d{2}-\d{2})(?:[ T](\d{2}:\d{2}))?/.exec(raw)
+  if (!matched) return raw || MAIL_BLANK
+  if (!matched[2]) return matched[1]
+  return `${matched[1]}${english ? ' at ' : ' '}${matched[2]}`
+}
+
+/** 剩余件数：优先按剩余批次合计；缺件数时用整票减首批。 */
+function mailRemaining(rest, total, firstPieces) {
+  if (!rest.length) return 0
+  const known = rest.map((batch) => mailPositive(batch?.pieces))
+  if (known.every((value) => value > 0)) return known.reduce((sum, value) => sum + value, 0)
+  if (total > 0 && firstPieces > 0 && total > firstPieces) return total - firstPieces
+  return 0
+}
+
+function englishMailBody({ awb, first, rest, firstPieces, remaining, firstArrived }) {
+  const lines = ['Dear Sir or Madam,', '']
+  if (!first) {
+    lines.push(`Please be informed that the shipment under AWB ${awb} has arrived in batches.`)
+    lines.push('')
+    lines.push(`The first batch has arrived successfully, and the remaining ${MAIL_BLANK} pieces are expected to arrive on ${MAIL_BLANK}.`)
+  } else {
+    lines.push(`Please be informed that the shipment under AWB ${awb} ${firstArrived ? 'has arrived' : 'is being shipped'} in batches.`)
+    lines.push('')
+    lines.push(firstArrived
+      ? `The first batch of ${mailPieces(firstPieces, true)} has arrived successfully on ${mailWhen(first.arrival_time, true)}.`
+      : `The first batch of ${mailPieces(firstPieces, true)} is expected to arrive on ${mailWhen(first.arrival_time, true)}.`)
+    if (rest.length === 1) {
+      lines.push(`The remaining ${mailPieces(remaining, true)} ${remaining === 1 ? 'is' : 'are'} expected to arrive on ${mailWhen(rest[0].arrival_time, true)}.`)
+    } else if (rest.length > 1) {
+      lines.push(`The remaining ${mailPieces(remaining, true)} will arrive in ${rest.length} batches:`)
+      rest.forEach((batch, index) => {
+        lines.push(`- Batch ${index + 2}: ${mailPieces(batch.pieces, true)}, expected on ${mailWhen(batch.arrival_time, true)}`)
+      })
+    } else {
+      lines.push(`The remaining goods are expected to arrive on ${MAIL_BLANK}.`)
+    }
+  }
+  lines.push('')
+  lines.push('Please feel free to contact us if you have any questions. Thank you for your attention.')
+  lines.push('')
+  lines.push('Best regards,')
+  return lines.join('\n')
+}
+
+function chineseMailBody({ awb, first, rest, firstPieces, remaining, firstArrived }) {
+  const lines = ['您好：', '']
+  if (!first) {
+    lines.push(`提单 ${awb} 项下货物分批到达，现通知如下：`, '')
+    lines.push(`首批货物已到达，剩余 ${MAIL_BLANK} 件，预计 ${MAIL_BLANK} 到达。`)
+  } else {
+    lines.push(`提单 ${awb} 项下货物分批到达，现通知如下：`, '')
+    lines.push(firstArrived
+      ? `首批 ${mailPieces(firstPieces, false)}已顺利到达（${mailWhen(first.arrival_time)}）。`
+      : `首批 ${mailPieces(firstPieces, false)}预计 ${mailWhen(first.arrival_time)} 到达。`)
+    if (rest.length === 1) {
+      lines.push(`剩余 ${mailPieces(remaining, false)}预计 ${mailWhen(rest[0].arrival_time)} 到达。`)
+    } else if (rest.length > 1) {
+      lines.push(`剩余 ${mailPieces(remaining, false)}分 ${rest.length} 批到达：`)
+      rest.forEach((batch, index) => {
+        lines.push(`第${index + 2}批：${mailPieces(batch.pieces, false)}，预计 ${mailWhen(batch.arrival_time)} 到达；`)
+      })
+    } else {
+      lines.push(`剩余货物预计 ${MAIL_BLANK} 到达。`)
+    }
+  }
+  lines.push('')
+  lines.push('请知悉，谢谢！')
+  return lines.join('\n')
+}
+
+/**
+ * 分批到货邮件（发给清关行）：按提单批次数据填好中/英文模板。
+ * 首批取「实际落地」的那批（没有就取第一批），其余批次算剩余件数与预计到达时间；
+ * 航司还没给出的字段用 ____ 占位，用户复制前可在正文里补。
+ * @returns {{subject: string, body: string}}
+ */
+export function splitMail(shipment, lang = 'en') {
+  const english = lang === 'en'
+  const awb = text(shipment?.awb, MAIL_BLANK)
+  const batches = (shipment?.batches || []).filter((batch) => batch && batch.ok !== false)
+  const first = batches.find((batch) => batch.arrival_kind === '实际') || batches[0] || null
+  const rest = first ? batches.filter((batch) => batch !== first) : []
+  const total = mailPositive(shipment?.pieces)
+  const firstPieces = mailPositive(first?.pieces)
+  const remaining = mailRemaining(rest, total, firstPieces)
+  const firstArrived = Boolean(first) && first.arrival_kind === '实际'
+  const subject = english ? `Partial Arrival Notice – AWB ${awb}` : `分批到货通知 – 提单 ${awb}`
+  const body = english
+    ? englishMailBody({ awb, first, rest, firstPieces, remaining, firstArrived })
+    : chineseMailBody({ awb, first, rest, firstPieces, remaining, firstArrived })
+  return { subject, body }
+}
+
 /** 导出文件名：优先用后端 Content-Disposition 里的名字，取不到再本地兜底。 */
 export function downloadFileName(header, stamp = fileStamp()) {
   const fallback = `跟踪提单-${stamp}.xlsx`

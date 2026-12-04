@@ -17,6 +17,7 @@ import {
   pagerSummary,
   parseAWBs,
   pieces,
+  splitMail,
   statusTone,
   visiblePages,
 } from '../static/assets/format.js'
@@ -95,4 +96,74 @@ test('筛选标签与导出文件名', () => {
     downloadFileName('attachment; filename*=UTF-8\'\'%E0%A4%A', '20261202-090507'),
     '跟踪提单-20261202-090507.xlsx',
   )
+})
+
+const SPLIT_SHIPMENT = {
+  awb: '160-19553936',
+  pieces: 47,
+  is_split: true,
+  batches: [
+    { batch_label: '1/2', pieces: 41, arrival_time: '2026-11-11 21:25', arrival_kind: '实际', ok: true },
+    { batch_label: '2/2', pieces: 6, arrival_time: '2026-11-13 08:10', arrival_kind: '预计', ok: true },
+  ],
+}
+
+test('splitMail 按批次数据生成中英文分批邮件', () => {
+  const en = splitMail(SPLIT_SHIPMENT, 'en')
+  assert.equal(en.subject, 'Partial Arrival Notice – AWB 160-19553936')
+  assert.match(en.body, /The first batch of 41 pieces has arrived successfully on 2026-11-11 at 21:25\./)
+  assert.match(en.body, /The remaining 6 pieces are expected to arrive on 2026-11-13 at 08:10\./)
+
+  const zh = splitMail(SPLIT_SHIPMENT, 'zh')
+  assert.equal(zh.subject, '分批到货通知 – 提单 160-19553936')
+  assert.match(zh.body, /首批 41 件已顺利到达（2026-11-11 21:25）。/)
+  assert.match(zh.body, /剩余 6 件预计 2026-11-13 08:10 到达。/)
+})
+
+test('splitMail 两批以上列出每批预计到达时间', () => {
+  const shipment = {
+    awb: '999-00000003',
+    pieces: 30,
+    batches: [
+      { pieces: 10, arrival_time: '2026-11-11 10:00', arrival_kind: '实际', ok: true },
+      { pieces: 12, arrival_time: '2026-11-13 08:00', arrival_kind: '预计', ok: true },
+      { pieces: 8, arrival_time: '2026-11-15 09:00', arrival_kind: '预计', ok: true },
+    ],
+  }
+  const en = splitMail(shipment, 'en')
+  assert.match(en.body, /The remaining 20 pieces will arrive in 2 batches:/)
+  assert.match(en.body, /- Batch 2: 12 pieces, expected on 2026-11-13 at 08:00/)
+  assert.match(en.body, /- Batch 3: 8 pieces, expected on 2026-11-15 at 09:00/)
+
+  const zh = splitMail(shipment, 'zh')
+  assert.match(zh.body, /剩余 20 件分 2 批到达：/)
+  assert.match(zh.body, /第3批：8 件，预计 2026-11-15 09:00 到达；/)
+})
+
+test('splitMail 首批优先取实际落地批次，缺数据留占位符', () => {
+  // 第一批还没实际落地，第二批已到：首批应取第二批（实际落地那批）。
+  const reversed = {
+    awb: '999-00000004',
+    pieces: 10,
+    batches: [
+      { pieces: 4, arrival_time: '2026-11-20 10:00', arrival_kind: '预计', ok: true },
+      { pieces: 6, arrival_time: '2026-11-18 09:00', arrival_kind: '实际', ok: true },
+    ],
+  }
+  const zh = splitMail(reversed, 'zh')
+  assert.match(zh.body, /首批 6 件已顺利到达（2026-11-18 09:00）。/)
+  assert.match(zh.body, /剩余 4 件预计 2026-11-20 10:00 到达。/)
+
+  // 航司没给件数和时间：留在 ____ 里让用户复制前补。
+  const thin = {
+    awb: '999-00000005',
+    pieces: 10,
+    batches: [
+      { arrival_kind: '实际', ok: true },
+      { ok: false, error: '查询失败' },
+    ],
+  }
+  const mail = splitMail(thin, 'zh')
+  assert.equal(mail.subject, '分批到货通知 – 提单 999-00000005')
+  assert.match(mail.body, /____/)
 })

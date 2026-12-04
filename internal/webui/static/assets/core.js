@@ -575,7 +575,7 @@ function fallbackCopy(value) {
   }
 }
 
-export async function copyText(value, label = '') {
+export async function copyText(value, label = '', desc = '') {
   const content = String(value ?? '').trim()
   if (!content) return
   try {
@@ -583,7 +583,7 @@ export async function copyText(value, label = '') {
   } catch {
     fallbackCopy(content)
   }
-  toast({ type: 'success', title: `已复制${label}`, desc: content, duration: 2200 })
+  toast({ type: 'success', title: `已复制${label}`, desc: desc || content, duration: 2200 })
 }
 
 export function openExternal(raw) {

@@ -7,7 +7,7 @@ import {
 import {
   batchTitle, clampPage, downloadFileName, FILTERS, filterLabel, formatBytes,
   kind, kindTone, notificationLine, pageCount, pagerSummary, parseAWBs, pieces,
-  statusTone, text, timeNow, visiblePages,
+  splitMail, statusTone, text, timeNow, visiblePages,
 } from './format.js'
 
 const COLUMNS = [
@@ -811,6 +811,10 @@ function detailBodyHtml() {
         ${state.shotBusy ? 'disabled' : ''}>${icon('camera')}${state.shotBusy ? '截图中…' : '截图'}</button>
       <button type="button" class="btn btn-secondary" data-action="detail-notify"
         ${state.notifyBusy ? 'disabled' : ''}>${icon('send')}${state.notifyBusy ? '发送中…' : '重新通知'}</button>
+      ${shipment.is_split
+        ? `<button type="button" class="btn btn-secondary" data-action="detail-mail"
+          title="按批次数据生成发给清关行的邮件，可复制">${icon('mail')}清关邮件</button>`
+        : ''}
       <button type="button" class="btn btn-ghost" data-action="detail-toggle">${shipment.enabled ? '暂停' : '恢复'}</button>
       <button type="button" class="btn btn-ghost" data-action="detail-delete">删除</button>
     </div>`,
@@ -857,8 +861,10 @@ function renderDrawer() {
 
 export function openDetail(awb) {
   if (!awb) return
-  if (state.selected === awb && $('.drawer')) return
+  // 已经打开同一票且详情在手（或正在读）时不重复请求；读失败后允许重开。
+  if (state.selected === awb && $('.drawer') && (state.detail || state.detailLoading)) return
   closeContextMenu()
+  if (mailPending !== awb) mailPending = ''
   state.selected = awb
   state.detail = null
   state.detailLoading = true
@@ -870,7 +876,7 @@ export function openDetail(awb) {
   state.detailImageLoading = false
   const seq = ++state.detailSeq
   renderDrawer()
-  loadDetail(awb, { reset: true, seq })
+  return loadDetail(awb, { reset: true, seq })
 }
 
 async function loadDetail(awb, { reset = false, seq = null } = {}) {
@@ -891,6 +897,10 @@ async function loadDetail(awb, { reset = false, seq = null } = {}) {
     state.detailError = ''
     state.detail = shipment
     renderDrawer()
+    if (mailPending === awb) {
+      mailPending = ''
+      openMail()
+    }
     if (shipment.screenshots && shipment.screenshots.length) {
       loadScreenshot(shipment.screenshots[0].id, token)
     } else {
@@ -903,6 +913,7 @@ async function loadDetail(awb, { reset = false, seq = null } = {}) {
     if (state.selected !== awb || token !== state.detailSeq) return
     state.detailLoading = false
     state.detailError = error.message
+    if (mailPending === awb) mailPending = ''
     setBanner(`读取提单详情失败：${error.message}`, true)
     renderDrawer()
   }
@@ -939,7 +950,122 @@ export function closeDetail() {
   revokeDetailImage()
   state.detailImageError = ''
   state.detailImageLoading = false
+  mailPending = ''
+  closeMail()
   renderDrawer()
+}
+
+/* ------------------------------------------------------------------ 清关邮件 */
+
+// 邮件模板弹窗：按当前提单的批次数据生成中/英文模板，改完复制主题和正文去发信。
+let mailLayer = null
+let mailLang = 'en'
+let mailPending = ''
+
+function mailEsc(event) {
+  if (event.key !== 'Escape') return
+  event.preventDefault()
+  event.stopPropagation()
+  closeMail()
+}
+
+function closeMail() {
+  if (!mailLayer) return
+  document.removeEventListener('keydown', mailEsc, true)
+  mailLayer.remove()
+  mailLayer = null
+}
+
+function mailSubtitle(shipment) {
+  const count = Number(shipment.batch_count) || (shipment.batches ? shipment.batches.length : 0)
+  const parts = [text(shipment.awb, state.selected), text(shipment.airline_name, '未知航司')]
+  if (count) parts.push(`${count} 批`)
+  return parts.join(' · ')
+}
+
+function mailLangChipsHtml() {
+  return [['zh', '中文'], ['en', 'English']]
+    .map(([id, label]) => `<button type="button" class="chip sm${mailLang === id ? ' active' : ''}"
+      data-action="mail-lang" data-lang="${id}" aria-pressed="${mailLang === id}">${label}</button>`)
+    .join('')
+}
+
+function mailHtml() {
+  const shipment = state.detail || {}
+  const mail = splitMail(shipment, mailLang)
+  return `<div class="modal mail-modal" role="dialog" aria-modal="true" aria-labelledby="mail-title">
+    <div class="mail-head">
+      <div class="mail-titles">
+        <h3 id="mail-title">清关邮件模板</h3>
+        <p>${esc(mailSubtitle(shipment))}</p>
+      </div>
+      <button type="button" class="icon-btn" data-action="mail-close" aria-label="关闭邮件模板">${icon('x')}</button>
+    </div>
+    <div class="form-row">
+      <span class="field-label">语言</span>
+      <div class="chips">${mailLangChipsHtml()}</div>
+      <span class="mail-hint">切换语言会按当前批次数据重新生成</span>
+    </div>
+    <label class="field-label" for="mail-subject">邮件主题</label>
+    <div class="mail-line">
+      <input class="input" id="mail-subject" value="${esc(mail.subject)}" spellcheck="false" aria-label="邮件主题">
+      <button type="button" class="btn btn-secondary btn-sm" data-action="mail-copy-subject">${icon('copy')}复制主题</button>
+    </div>
+    <label class="field-label" for="mail-body">邮件正文</label>
+    <textarea class="textarea mail-body" id="mail-body" spellcheck="false"
+      aria-label="邮件正文">${esc(mail.body)}</textarea>
+    <span class="mail-hint">内容取自这票提单的批次数据；「____」是航司还没给出的信息，可直接在正文里补，改完再复制。</span>
+    <div class="modal-actions">
+      <button type="button" class="btn btn-ghost" data-action="mail-close">关闭</button>
+      <button type="button" class="btn btn-primary" data-action="mail-copy-body">${icon('copy')}复制正文</button>
+    </div>
+  </div>`
+}
+
+function renderMail() {
+  if (!mailLayer) return
+  mailLayer.innerHTML = mailHtml()
+}
+
+function openMail() {
+  if (!state.detail) return
+  if (!mailLayer) {
+    mailLayer = document.createElement('div')
+    mailLayer.className = 'modal-layer'
+    mailLayer.addEventListener('click', (event) => {
+      if (event.target === mailLayer) closeMail()
+    })
+    document.addEventListener('keydown', mailEsc, true)
+    document.body.append(mailLayer)
+  }
+  renderMail()
+  const body = $('#mail-body', mailLayer)
+  if (body) {
+    body.focus()
+    body.setSelectionRange(0, 0)
+    body.scrollTop = 0
+  }
+}
+
+/** 从列表右键菜单打开：详情还没加载时先加载，加载完再把模板弹出来。 */
+function openMailFor(awb) {
+  if (state.selected === awb && state.detail) {
+    openMail()
+    return
+  }
+  mailPending = awb
+  openDetail(awb)
+}
+
+function copyMailField(selector, label) {
+  const node = $(selector, mailLayer || document)
+  if (!node) return
+  const value = String(node.value || '').trim()
+  if (!value) {
+    toast({ type: 'info', title: '内容为空，先补全再复制', duration: 2200 })
+    return
+  }
+  copyText(value, label, label === '邮件正文' ? '可直接粘贴到邮件正文' : '可直接粘贴到邮件主题')
 }
 
 function shipmentByAWB(awb) {
@@ -950,6 +1076,7 @@ function showRowMenu(item, x, y) {
   const source = text(item.source_url, '')
   contextMenu([
     { label: '复制提单号', action: () => copyText(item.awb, '提单号') },
+    { label: '生成清关邮件…', disabled: !item.is_split, action: () => openMailFor(item.awb) },
     { label: '立即刷新', action: () => refreshShipment(item.awb) },
     { label: '打开航司来源', disabled: !source, action: () => openExternal(source) },
     { separator: true },
@@ -1169,6 +1296,8 @@ export function mount(host) {
 export function unmount() {
   importSeq += 1
   state.checked.clear()
+  mailPending = ''
+  closeMail()
   closeContextMenu()
 }
 
@@ -1230,6 +1359,18 @@ action('detail-copy', () => copyText(state.selected, '提单号'))
 action('detail-refresh', () => refreshShipment(state.selected))
 action('detail-shot', () => runScreenshot(state.selected))
 action('detail-notify', () => runNotify(state.selected))
+action('detail-mail', () => openMail())
+action('mail-lang', (element) => {
+  const next = element.dataset.lang === 'zh' ? 'zh' : 'en'
+  if (next === mailLang) return
+  mailLang = next
+  renderMail()
+  const body = $('#mail-body', mailLayer)
+  if (body) body.focus()
+})
+action('mail-copy-subject', () => copyMailField('#mail-subject', '邮件主题'))
+action('mail-copy-body', () => copyMailField('#mail-body', '邮件正文'))
+action('mail-close', () => closeMail())
 action('detail-toggle', () => {
   if (state.detail) toggleShipment(state.detail.awb, !state.detail.enabled)
 })
