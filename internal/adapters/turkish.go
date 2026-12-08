@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -196,6 +197,18 @@ func turkishNormalizeTime(value string) string {
 	return strings.TrimSpace(normalized)
 }
 
+// turkishStationCode 从概览的 To/From 文本里抽 3 位站码（如 "Toronto (YYZ)" → YYZ）。
+// 抽不出（纯城市名）返回空串，调用方退回历史表推断。
+var turkishStationCodeRe = regexp.MustCompile(`(?:^|[^A-Z])([A-Z]{3})(?:[^A-Z]|$)`)
+
+func turkishStationCode(text string) string {
+	matches := turkishStationCodeRe.FindAllStringSubmatch(strings.ToUpper(strings.TrimSpace(text)), -1)
+	if len(matches) == 0 {
+		return ""
+	}
+	return matches[len(matches)-1][1]
+}
+
 var turkishStatusLabels = map[string]string{
 	"BKD": "已订舱",
 	"RCS": "已收货",
@@ -242,8 +255,22 @@ func turkishBuildRecords(payload turkishPayload) []map[string]any {
 	piecesText := ""
 
 	origin, destination := "", ""
+	// 页面概览的 To 是最终目的站：优先采用。多程票（如 CAN→IST→YYZ）里
+	// 中转站 IST 的 ARR/RCF 也会出现在历史表里，不能让它抢走落地时间
+	// （2026-12-07 用户反馈：086/235 把中转落地当成了最终落地）。
+	summaryDestination := turkishStationCode(payload.Summary.To)
+	if summaryDestination != "" {
+		destination = summaryDestination
+	}
 	firstDeparture, firstDepartureKind := "", ""
-	lastArrival, lastArrivalKind := "", ""
+	// 到港候选（ARR/RCF 行）：中转站的记录先收着，最后只认最终目的站那条。
+	type turkishArrival struct {
+		station string
+		actual  string
+		eta     string
+	}
+	arrivals := make([]turkishArrival, 0, 4)
+	departures := make([]turkishArrival, 0, 4)
 	status := ""
 	// 在途票没有 ARR/RCF 行时，用最深一段航班自带的 ETA 兜底（订舱/起飞行同样带该段到达时刻）。
 	etaArrival, etaStation := "", ""
@@ -296,6 +323,9 @@ func turkishBuildRecords(payload turkishPayload) []map[string]any {
 				origin = station
 			}
 		case "DEP":
+			if station != "" {
+				departures = append(departures, turkishArrival{station: station, actual: actualTime})
+			}
 			if firstDeparture == "" {
 				firstDeparture = firstNonEmpty(actualTime, etd)
 				firstDepartureKind = "实际"
@@ -304,18 +334,13 @@ func turkishBuildRecords(payload turkishPayload) []map[string]any {
 				}
 			}
 		case "ARR", "RCF":
-			if station != "" {
+			// 概览的 To（最终目的站）优先；没有时才用最后一条 ARR/RCF 的站点推断。
+			if station != "" && summaryDestination == "" {
 				destination = station
 			}
-			if arrival := firstNonEmpty(actualTime, eta); arrival != "" {
-				lastArrival = arrival
-				lastArrivalKind = "实际"
-				if actualTime == "" && eta != "" {
-					lastArrivalKind = "预计"
-				}
-			}
+			arrivals = append(arrivals, turkishArrival{station: station, actual: actualTime, eta: eta})
 		case "DLV":
-			if station != "" {
+			if station != "" && destination == "" {
 				destination = station
 			}
 		}
@@ -327,11 +352,37 @@ func turkishBuildRecords(payload turkishPayload) []map[string]any {
 	if len(milestones) == 0 && len(flights) == 0 {
 		return nil
 	}
+	// 落地时间只认最终目的站那条 ARR/RCF：中转站的到港（如 IST 的 RCF）
+	// 不算落地。取该站最后一条候选（时间最新的），有实际用实际，否则用该行的 ETA。
+	lastArrival, lastArrivalKind := "", ""
+	for _, item := range arrivals {
+		if item.station != destination {
+			continue
+		}
+		if arrival := firstNonEmpty(item.actual, item.eta); arrival != "" {
+			lastArrival = arrival
+			lastArrivalKind = "实际"
+			if item.actual == "" {
+				lastArrivalKind = "预计"
+			}
+		}
+	}
+	// 概览拿不到 To 时：该站到港之后又有 DEP（货已离开），说明只是中转过站，
+	// 这条到港不能当落地——丢弃，走最深一段 ETA 的预计兜底。
+	if lastArrival != "" && lastArrivalKind == "实际" {
+		for _, item := range departures {
+			if item.station == destination && item.actual > lastArrival {
+				lastArrival, lastArrivalKind = "", ""
+				break
+			}
+		}
+	}
 	// 还没有任何到达记录（在途/已订舱）：用最深一段的 ETA 作为预计落地时间。
 	if lastArrival == "" && etaArrival != "" {
 		lastArrival = etaArrival
 		lastArrivalKind = "预计"
-		if destination == "" {
+		// 概览没有给最终目的站时，跟着最深一段走（中转 RCF 抢占的 destination 也纠正回来）。
+		if summaryDestination == "" || destination == "" {
 			destination = etaStation
 		}
 	}

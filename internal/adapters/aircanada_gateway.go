@@ -132,6 +132,12 @@ func acRecordsFromGateway(payload map[string]any) []map[string]any {
 		}
 	}
 	if len(best) == 0 {
+		// 落地但分批解析不出（目的站事件缺航班号或件数）：只要目的站有
+		// FAR/AWA/NFD 事件就按已到港处理，用最新一条的实际时间作为落地时间，
+		// 避免「货已落地、轨迹里也看得到，但落地时间是空的」。
+		if arrival := acLandedArrivalTime(events, destination); arrival != "" {
+			return acLandedRecords(origin, destination, arrival, milestones, details, events)
+		}
 		// 在途票：statusHistory 里还没有「到达目的站」的事件，但 flightinfo / bookingInfo
 		// 已经给出预计（onTime）或计划（schedule）到达时间。用它们兜底，
 		// 否则整票会被当成「解析不到航班段」直接失败，用户只看到落地时间为空。
@@ -202,6 +208,88 @@ func acRecordsFromGateway(payload map[string]any) []map[string]any {
 		})
 	}
 	return records
+}
+
+// acLandedArrivalTime 目的站最新一条到达事件（FAR > AWA > NFD）的实际时间。
+func acLandedArrivalTime(events []acEvent, destination string) string {
+	pickTime := func(e acEvent) string { return strings.TrimSpace(e.date + " " + e.timeStr) }
+	precedence := func(code string) int {
+		switch code {
+		case acStatusFar:
+			return 3
+		case acStatusAwa:
+			return 2
+		case acStatusNfd:
+			return 1
+		}
+		return 0
+	}
+	best := ""
+	for _, item := range events {
+		if item.station != destination || precedence(item.code) == 0 {
+			continue
+		}
+		if when := pickTime(item); when > best {
+			best = when
+		}
+	}
+	return best
+}
+
+// acLandedRecords 落地但分批信息不全时的整票记录：有落地时间，分批留给截图/人工核对。
+func acLandedRecords(
+	origin, destination, arrival string,
+	milestones []map[string]any,
+	details map[string]any,
+	events []acEvent,
+) []map[string]any {
+	// 航班号：首段起运站 DEP 的航班 + 目的站最后一条带航班号的到达事件
+	flight := ""
+	for _, item := range events {
+		if item.code == acStatusDep && origin != "" && item.station == origin && item.flight != "" {
+			flight = item.flight
+			break
+		}
+	}
+	for _, item := range events {
+		if item.station == destination && item.flight != "" {
+			if flight != "" && item.flight != flight {
+				flight = flight + "/" + item.flight
+			} else if flight == "" {
+				flight = item.flight
+			}
+		}
+	}
+	packageDetails := anyval.AsMap(anyval.AsMap(details["awbInfo"])["packageDetails"])
+	pieces, _ := anyval.Int(packageDetails["pieces"])
+	record := map[string]any{
+		"flight_no":      flight,
+		"origin":         origin,
+		"destination":    destination,
+		"departure_time": acFirstDepartureTime(events, origin),
+		"arrival_time":   arrival,
+		"arrival_kind":   "实际",
+		"status":         acLatestStatusText(events),
+		"pieces":         anyval.IntPtr(pieces),
+		"batch_label":    "",
+	}
+	if len(milestones) > 0 {
+		record["milestones"] = milestones
+	}
+	if awb := acFormatAWB(anyval.AsString(details["awb"])); awb != "" {
+		record["document_no"] = awb
+	}
+	return []map[string]any{record}
+}
+
+// acFirstDepartureTime 起运站最早一条 DEP 的实际时间。
+func acFirstDepartureTime(events []acEvent, origin string) string {
+	for _, item := range events {
+		if item.code == acStatusDep && origin != "" && item.station == origin {
+			return strings.TrimSpace(item.date + " " + item.timeStr)
+		}
+	}
+	return ""
 }
 
 // acUpcomingRecords 在途票的兜底：从 flightinfo / bookingInfo 取预计或计划到达。

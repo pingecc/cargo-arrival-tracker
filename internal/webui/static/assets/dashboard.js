@@ -2,27 +2,17 @@
 
 import {
   $, $$, action, app, api, bannerHtml, closeContextMenu, confirmDialog, contextMenu,
-  copyText, esc, icon, openExternal, setBusyButton, setBanner, state, tag, toast,
+  copyText, esc, icon, openExternal, saveBlob, setBusyButton, setBanner, state, tag, toast,
 } from './core.js'
 import {
   batchTitle, clampPage, downloadFileName, FILTERS, filterLabel, formatBytes,
   kind, kindTone, notificationLine, pageCount, pagerSummary, parseAWBs, pieces,
-  splitMail, statusTone, text, timeNow, visiblePages,
+  splitMail, text, timeNow, visiblePages,
 } from './format.js'
+import { LIST_COLUMNS, listCellsHtml, listHeadCellsHtml } from './listview.js'
 
-const COLUMNS = [
-  { key: 'check', title: '', width: 38 },
-  { key: 'awb', title: '提单号', width: 142 },
-  { key: 'airline', title: '航司', width: 150 },
-  { key: 'status', title: '状态', width: 130 },
-  { key: 'batch', title: '分批', width: 70 },
-  { key: 'pieces', title: '件数', width: 68, numeric: true },
-  { key: 'arrival', title: '最新落地', width: 140 },
-  { key: 'kind', title: '类型', width: 66 },
-  { key: 'last_checked', title: '最后查询', width: 130 },
-  { key: 'error', title: '结果', width: 84 },
-  { key: 'note', title: '备注', width: 130 },
-]
+/** 勾选列宽度（只有工作台有）。 */
+const CHECK_COLUMN_WIDTH = 38
 
 let importSeq = 0
 
@@ -48,15 +38,10 @@ function chipsHtml() {
 }
 
 function tableHeadHtml() {
-  return `<thead><tr>${COLUMNS.map((column) => {
-    if (column.key === 'check') {
-      return `<th class="col-check" style="width:${column.width}px">
+  return `<thead><tr><th class="col-check" style="width:${CHECK_COLUMN_WIDTH}px">
         <input type="checkbox" class="row-check" id="check-all" data-action="toggle-all"
           aria-label="全选本页提单" title="全选本页提单">
-      </th>`
-    }
-    return `<th${column.numeric ? ' class="num"' : ''} style="width:${column.width}px">${column.title}</th>`
-  }).join('')}</tr></thead>`
+      </th>${listHeadCellsHtml()}</tr></thead>`
 }
 
 function addPanelHtml() {
@@ -106,19 +91,19 @@ function importPreviewHtml() {
 
 function emptyRowHtml() {
   if (state.busy && !state.lastSync) {
-    return `<tr class="empty-row"><td colspan="${COLUMNS.length}"><div class="empty-box">
+    return `<tr class="empty-row"><td colspan="${LIST_COLUMNS.length + 1}"><div class="empty-box">
       <div class="loading-box"><span class="spinner spinner-lg" role="status" aria-label="正在读取跟踪列表"></span>
       <span>正在读取跟踪列表…</span></div></div></td></tr>`
   }
   const filtered = state.search !== '' || state.filter !== 'all'
   if (filtered) {
-    return `<tr class="empty-row"><td colspan="${COLUMNS.length}"><div class="empty-box">
+    return `<tr class="empty-row"><td colspan="${LIST_COLUMNS.length + 1}"><div class="empty-box">
       <p>没有匹配的提单；换个关键词，或清除筛选后再看。</p>
       <div class="empty-actions"><button type="button" class="btn btn-secondary btn-sm"
         data-action="empty-clear-filter">清除筛选</button></div>
     </div></td></tr>`
   }
-  return `<tr class="empty-row"><td colspan="${COLUMNS.length}"><div class="empty-box">
+  return `<tr class="empty-row"><td colspan="${LIST_COLUMNS.length + 1}"><div class="empty-box">
     <p>暂无跟踪提单；可以手工新增，或从 Excel 导入一列提单号。</p>
     <div class="empty-actions">
       <button type="button" class="btn btn-primary btn-sm" data-action="open-add">新增提单</button>
@@ -128,65 +113,15 @@ function emptyRowHtml() {
 }
 
 function shipmentRowHtml(item) {
-  const failed = Boolean(item.last_error)
-  const status = text(item.status, '—')
-  const statusCell = status === '—'
-    ? '<span class="faint">—</span>'
-    : tag(status, statusTone(status))
-  const batchCell = item.is_split
-    ? tag(`${item.batch_count} 批`, 'amber')
-    : '<span class="faint">—</span>'
-  const arrival = text(item.arrival_time, '—')
-  const arrivalKind = text(item.arrival_kind, '')
-  // 没有实际落地时间时，这里显示的是预计（再没有才是计划）落地时间；
-  // 单元格自带口径提示，避免被当成「已实际落地」。
-  const arrivalTone = arrivalKind === '实际' ? 'actual' : 'other'
-  const arrivalTitle = arrival === '—'
-    ? '航司暂未给出落地时间'
-    : arrivalKind === '实际'
-      ? '实际落地时间'
-      : arrivalKind === '预计'
-        ? '实际落地未出，显示预计落地时间'
-        : arrivalKind === '计划'
-          ? '尚无预计时间，显示计划落地时间'
-          : '航司给出落地时间，但未标注口径'
-  const arrivalCell = arrival === '—'
-    ? `<span class="faint" title="${esc(arrivalTitle)}">—</span>`
-    : `<span class="arrival ${arrivalTone}" title="${esc(arrivalTitle)}">${
-      arrivalKind === '实际' || arrivalKind === ''
-        ? ''
-        : `<em class="arrival-hint">${esc(arrivalKind)}</em>`
-    }${esc(arrival)}</span>`
-  const kindValue = kind(item.arrival_kind)
-  const kindCell = kindValue === '—'
-    ? '<span class="faint">—</span>'
-    : tag(kindValue, kindTone(kindValue))
-  const note = text(item.note, '')
-  const stopReason = text(item.stop_reason, '')
-  const noteText = note || (stopReason ? '自动停止' : '—')
-  const noteTitle = note || stopReason || ''
-  const resultCell = failed ? tag('异常', 'red') : tag('正常', 'green')
   const selected = state.selected === item.awb ? ' selected' : ''
   const checked = state.checked.has(item.awb)
-
   return `<tr data-action="open-detail" data-awb="${esc(item.awb)}" tabindex="0"
       class="${selected.trim()}${checked ? ' is-checked' : ''}" aria-label="提单 ${esc(item.awb)}">
     <td class="col-check">
       <input type="checkbox" class="row-check" data-action="toggle-check" data-awb="${esc(item.awb)}"
         aria-label="选择提单 ${esc(item.awb)}"${checked ? ' checked' : ''}>
     </td>
-    <td><span class="awb-cell"><span class="awb" data-action="copy-awb" data-awb="${esc(item.awb)}"
-        title="点击复制提单号 ${esc(item.awb)}" role="button" tabindex="-1">${esc(item.awb)}</span>
-      ${failed ? '<span class="err-dot" title="最近一次查询失败"></span>' : ''}</span></td>
-    <td title="${esc(text(item.airline_name, ''))}">${esc(text(item.airline_name, '—'))}</td>
-    <td title="${esc(text(item.status, ''))}">${statusCell}</td>
-    <td>${batchCell}</td>
-    <td class="num"><span class="mono">${esc(pieces(item.pieces))}</span></td>
-    <td>${arrivalCell}</td>
-    <td>${kindCell}</td>
-    <td class="cell-muted" title="${esc(text(item.last_checked_at, ''))}">${esc(text(item.last_checked_at, '—'))}</td>
-    <td title="${esc(text(item.last_error, ''))}">${resultCell}</td>
-    <td class="cell-muted" title="${esc(noteTitle)}">${esc(noteText)}</td>
+    ${listCellsHtml(item)}
   </tr>`
 }
 
@@ -601,19 +536,6 @@ async function confirmImport(button) {
 }
 
 /* ------------------------------------------------------------------ 导出 */
-
-function saveBlob(blob, filename) {
-  const url = URL.createObjectURL(blob)
-  const link = document.createElement('a')
-  link.href = url
-  link.download = filename
-  link.rel = 'noopener'
-  document.body.append(link)
-  link.click()
-  link.remove()
-  // 下载是异步的，稍后再回收 blob，避免刚点就失效。
-  setTimeout(() => URL.revokeObjectURL(url), 5000)
-}
 
 /** 按当前搜索关键词 + 筛选条件导出（后端不分页，导出全部命中项）。 */
 async function exportList(button) {

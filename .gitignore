@@ -7,7 +7,9 @@ data/
 # 编译产物
 arrival-tracker
 arrival-tracker.exe
+arrival-tracker-linux-*
 *.exe
+*.bak-*
 dist/
 
 # 浏览器用户目录（Cookie/指纹）

@@ -70,8 +70,10 @@ type TrackingMeta struct {
 	Total       int
 	Active      int
 	Paused      int
-	Split       int
-	Error       int
+	// Untracked 实时查询导出里还没加入跟踪的票数；为 0 时说明表不显示这一行。
+	Untracked int
+	Split     int
+	Error     int
 }
 
 const (
@@ -429,27 +431,33 @@ func writeTrackingSummary(workbook *excelize.File, meta TrackingMeta) error {
 
 	query := strings.TrimSpace(meta.Query)
 	if query == "" {
-		query = "（无关键词，导出当前筛选下的全部提单）"
+		query = "（未按关键词搜索）"
 	}
 	filterLabel := strings.TrimSpace(meta.FilterLabel)
 	if filterLabel == "" {
 		filterLabel = "全部"
 	}
-	notes := []struct {
+	type summaryNote struct {
 		label string
 		value string
-	}{
+	}
+	notes := []summaryNote{
 		{"导出时间", meta.GeneratedAt},
 		{"记录数", strconv.Itoa(meta.Total)},
 		{"搜索关键词", query},
 		{"筛选条件", filterLabel},
 		{"在跟提单", strconv.Itoa(meta.Active)},
 		{"已暂停", strconv.Itoa(meta.Paused)},
-		{"分批", strconv.Itoa(meta.Split)},
-		{"异常", strconv.Itoa(meta.Error)},
-		{"落地时间", "取航司轨迹页面中最后一个航段的目的站到达时间；页面显示为当地时间。"},
-		{"数据来源", "结果来自各航司公开追踪页面，仅供关务参考，请以航司官方数据为准。"},
 	}
+	if meta.Untracked > 0 {
+		notes = append(notes, summaryNote{"未加入跟踪", strconv.Itoa(meta.Untracked)})
+	}
+	notes = append(notes,
+		summaryNote{"分批", strconv.Itoa(meta.Split)},
+		summaryNote{"异常", strconv.Itoa(meta.Error)},
+		summaryNote{"落地时间", "取航司轨迹页面中最后一个航段的目的站到达时间；页面显示为当地时间。"},
+		summaryNote{"数据来源", "结果来自各航司公开追踪页面，仅供关务参考，请以航司官方数据为准。"},
+	)
 	for index, note := range notes {
 		row := index + 3
 		labelCell := fmt.Sprintf("A%d", row)

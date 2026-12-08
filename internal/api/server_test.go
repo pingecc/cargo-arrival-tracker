@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"mime"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -17,6 +18,7 @@ import (
 	"github.com/xuri/excelize/v2"
 
 	"arrivaltracker/internal/config"
+	"arrivaltracker/internal/excel"
 	"arrivaltracker/internal/tracktrace"
 )
 
@@ -422,49 +424,167 @@ func TestImportRejectsUnknownType(t *testing.T) {
 	}
 }
 
-func TestExportXLSX(t *testing.T) {
-	env := newTestEnv(t)
-	payload := map[string]any{
-		"results": []map[string]any{
-			{
-				"seq": 0, "awb": "888-12345678", "airline_code": "888",
-				"airline_name": "演示航空", "flight_no": "D8123",
-				"origin": "PVG", "destination": "FRA",
-				"departure_time": "2026-11-13 08:30", "arrival_time": "2026-11-13 14:05",
-				"status": "已落地", "source_url": "/demo/track/888/888-12345678",
-				"fetched_at": "2026-11-13 15:00:00", "ok": true, "error": nil,
-			},
-		},
+// exportWorkbook 发一次 /api/export，返回响应头与工作簿（便于逐格断言）。
+func exportWorkbook(t *testing.T, env *testEnv, payload map[string]any) (http.Header, *excelize.File) {
+	t.Helper()
+	encoded, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatalf("序列化导出请求失败：%v", err)
 	}
-	encoded, _ := json.Marshal(payload)
 	response, err := http.Post(env.http.URL+"/api/export", "application/json", bytes.NewReader(encoded))
 	if err != nil {
 		t.Fatalf("导出失败：%v", err)
 	}
 	defer func() { _ = response.Body.Close() }()
 	data, _ := io.ReadAll(response.Body)
-
-	if response.StatusCode != 200 {
+	if response.StatusCode != http.StatusOK {
 		t.Fatalf("状态码 = %d：%s", response.StatusCode, data)
-	}
-	if !strings.HasPrefix(response.Header.Get("Content-Type"),
-		"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet") {
-		t.Fatalf("content-type = %q", response.Header.Get("Content-Type"))
-	}
-	if !strings.Contains(response.Header.Get("Content-Disposition"), "attachment") {
-		t.Fatalf("content-disposition = %q", response.Header.Get("Content-Disposition"))
 	}
 	if len(data) < 2 || data[0] != 'P' || data[1] != 'K' {
 		t.Fatal("导出内容不是 xlsx（缺少 PK 头）")
 	}
-
 	workbook, err := excelize.OpenReader(bytes.NewReader(data))
 	if err != nil {
 		t.Fatalf("导出的文件无法打开：%v", err)
 	}
-	defer func() { _ = workbook.Close() }()
-	if title, _ := workbook.GetCellValue("落地时间", "A1"); title == "" {
-		t.Fatal("缺少标题")
+	t.Cleanup(func() { _ = workbook.Close() })
+	return response.Header, workbook
+}
+
+func exportQueryRow(awb string) map[string]any {
+	return map[string]any{
+		"awb": awb, "airline_code": "888", "airline_name": "演示航空",
+		"status": "预计到达", "is_split": true, "batch_count": 2, "pieces": 47,
+		"flight_no": "D8123、D8456", "origin": "PVG", "destination": "FRA",
+		"arrival_time": "2026-11-13 14:05", "arrival_kind": "预计",
+		"actual_arrival": "2026-11-11 21:25", "estimated_arrival": "2026-11-13 14:05",
+		"planned_arrival": "",
+		"last_checked_at": "2026-11-13 15:00:00",
+		"source_url":      "/demo/track/888/888-12345678", "ok": true,
+	}
+}
+
+// TestExportMatchesWorkbenchLayout 实时查询导出与工作台导出必须是同一套 sheet / 列。
+func TestExportMatchesWorkbenchLayout(t *testing.T) {
+	env := newTestEnv(t)
+	header, workbook := exportWorkbook(t, env, map[string]any{
+		"results":      []map[string]any{exportQueryRow("888-12345678")},
+		"title":        "实时查询结果 · 1 票",
+		"filename":     "实时查询-20261204-174512.xlsx",
+		"filter_label": "实时查询结果",
+	})
+
+	if !strings.HasPrefix(header.Get("Content-Type"),
+		"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet") {
+		t.Fatalf("content-type = %q", header.Get("Content-Type"))
+	}
+	disposition := header.Get("Content-Disposition")
+	if !strings.Contains(disposition, "attachment") {
+		t.Fatalf("content-disposition = %q", disposition)
+	}
+	if _, params, err := mime.ParseMediaType(disposition); err != nil {
+		t.Fatalf("解析 content-disposition 失败：%v", err)
+	} else if params["filename"] != "实时查询-20261204-174512.xlsx" {
+		t.Fatalf("下载文件名 = %q", params["filename"])
+	}
+	if rows := header.Get("X-Export-Rows"); rows != "1" {
+		t.Fatalf("X-Export-Rows = %q", rows)
+	}
+
+	if sheets := workbook.GetSheetList(); len(sheets) != 2 || sheets[0] != "跟踪提单" || sheets[1] != "导出说明" {
+		t.Fatalf("sheet = %v", sheets)
+	}
+	if title, _ := workbook.GetCellValue("跟踪提单", "A1"); title != "实时查询结果 · 1 票" {
+		t.Fatalf("标题 = %q", title)
+	}
+	// 表头与工作台导出同源：由 excel.TrackingColumns 生成。
+	for index, column := range excel.TrackingColumns {
+		cell, err := excelize.CoordinatesToCellName(index+1, 2)
+		if err != nil {
+			t.Fatalf("计算表头单元格失败：%v", err)
+		}
+		if got, _ := workbook.GetCellValue("跟踪提单", cell); got != column.Label {
+			t.Fatalf("第 %d 列表头 = %q，期望 %q", index+1, got, column.Label)
+		}
+	}
+
+	cells := map[string]string{
+		"B3": "888-12345678",
+		"C3": "演示航空（888）",
+		"D3": "D8123、D8456",
+		"H3": "分批 2 批",
+		"I3": "47",
+		"J3": "2026-11-13 14:05",
+		"K3": "预计",
+		"L3": "2026-11-11 21:25",
+		"M3": "2026-11-13 14:05",
+		"O3": "2026-11-13 15:00:00",
+		"P3": "未加入跟踪",
+		"Q3": "正常",
+		"U3": "/demo/track/888/888-12345678",
+	}
+	for cell, want := range cells {
+		if got, _ := workbook.GetCellValue("跟踪提单", cell); got != want {
+			t.Errorf("%s = %q，期望 %q", cell, got, want)
+		}
+	}
+}
+
+// TestExportMarksTrackedAndFailed 已加入跟踪的票补跟踪状态/备注；查询失败写进「结果」列。
+func TestExportMarksTrackedAndFailed(t *testing.T) {
+	env := newWorkbenchEnv(t)
+	if status, body := workbenchRequest(t, env, http.MethodPost, "/api/workbench/shipments", "secret-token",
+		map[string]any{"awbs": []string{"888-12345678"}, "note": "客户 A"}); status != http.StatusOK {
+		t.Fatalf("新增状态码 = %d：%s", status, body)
+	}
+
+	_, workbook := exportWorkbook(t, env, map[string]any{
+		"results": []map[string]any{
+			exportQueryRow("888-12345678"),
+			{"awb": "999-12345678", "ok": false, "error": "未找到该提单的航司规则"},
+		},
+		"title":        "实时查询结果 · 2 票",
+		"filter_label": "实时查询结果",
+	})
+
+	if got, _ := workbook.GetCellValue("跟踪提单", "P3"); got != "在跟" {
+		t.Errorf("已加入跟踪的票 跟踪状态 = %q，期望「在跟」", got)
+	}
+	if got, _ := workbook.GetCellValue("跟踪提单", "R3"); got != "客户 A" {
+		t.Errorf("已加入跟踪的票 备注 = %q，期望「客户 A」", got)
+	}
+	if got, _ := workbook.GetCellValue("跟踪提单", "S3"); got == "" {
+		t.Error("已加入跟踪的票缺少加入时间")
+	}
+	if got, _ := workbook.GetCellValue("跟踪提单", "P4"); got != "未加入跟踪" {
+		t.Errorf("未加入跟踪的票 跟踪状态 = %q", got)
+	}
+	if got, _ := workbook.GetCellValue("跟踪提单", "Q4"); got != "异常：未找到该提单的航司规则" {
+		t.Errorf("失败票 结果 = %q", got)
+	}
+	if got, _ := workbook.GetCellValue("跟踪提单", "Q3"); got != "正常" {
+		t.Errorf("成功票 结果 = %q", got)
+	}
+}
+
+func TestExportFileName(t *testing.T) {
+	now := time.Date(2026, 12, 4, 17, 45, 12, 0, time.Local)
+	cases := []struct {
+		name string
+		raw  any
+		want string
+	}{
+		{"带中文的原样保留", "实时查询-20261204-174512.xlsx", "实时查询-20261204-174512.xlsx"},
+		{"缺扩展名补 .xlsx", "报告", "报告.xlsx"},
+		{"去掉目录与非法字符", "../ secrets/报告<1>.xlsx", "报告1.xlsx"},
+		{"反斜杠路径也去掉", `windows\报告.xlsx`, "报告.xlsx"},
+		{"空值退回默认名", "", "查询结果-20261204-174512.xlsx"},
+		{"非字符串退回默认名", 42, "查询结果-20261204-174512.xlsx"},
+	}
+	for _, item := range cases {
+		if got := exportFileName(item.raw, now); got != item.want {
+			t.Errorf("%s：exportFileName(%v) = %q，期望 %q", item.name, item.raw, got, item.want)
+		}
 	}
 }
 

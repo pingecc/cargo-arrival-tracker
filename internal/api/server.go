@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"mime"
 	"net/http"
+	"path"
 	"strconv"
 	"strings"
 	"sync"
@@ -151,7 +153,7 @@ func (s *Server) Handler() http.Handler {
 
 	// 页面只有内置工作台（go:embed），不依赖 Node/npm 或任何构建产物。
 	// 旧版 React 查询页已移除。没有这条时它会被工作台的 SPA 回退悄悄渲染成首页，
-// 容易让人以为旧页面还在，所以这里明确返回 404 并给出替代去处。
+	// 容易让人以为旧页面还在，所以这里明确返回 404 并给出替代去处。
 	removedPage := func(writer http.ResponseWriter, _ *http.Request) {
 		writeError(writer, http.StatusNotFound,
 			"旧版查询页已移除：请使用工作台首页 / 或浏览器插件 extension/")
@@ -430,6 +432,12 @@ func (s *Server) handleHistory(writer http.ResponseWriter, request *http.Request
 	writeJSON(writer, http.StatusOK, map[string]any{"items": items, "count": len(items)})
 }
 
+// handleExport 把实时查询页当前的「每票一行」结果导出成 Excel。
+//
+// 工作台列表走 /api/workbench/shipments/export（后端按条件查库）；
+// 这里只渲染请求里带来的行、不重新查航司，所以导出内容与页面一致。
+// 版式与工作台导出**完全相同**（同一个 excel.BuildTrackingWorkbook：同样的 sheet、
+// 同样的列），所以两份文件可以直接拼在一起看。
 func (s *Server) handleExport(writer http.ResponseWriter, request *http.Request) {
 	payload, err := decodeBody(request, 32<<20)
 	if err != nil {
@@ -441,28 +449,228 @@ func (s *Server) handleExport(writer http.ResponseWriter, request *http.Request)
 		writeError(writer, http.StatusBadRequest, "没有可导出的数据")
 		return
 	}
-	if len(rows) > 10000 {
+	if len(rows) > workbenchExportLimit {
 		writeError(writer, http.StatusBadRequest, "单次最多导出 10000 条")
 		return
 	}
-	title, _ := payload["title"].(string)
-	if strings.TrimSpace(title) == "" {
-		title = "航司落地时间查询结果"
-	}
 
-	data, err := excel.BuildWorkbook(rows, title)
+	meta := excel.TrackingMeta{
+		Title:       strings.TrimSpace(asString(payload["title"])),
+		Query:       strings.TrimSpace(asString(payload["query"])),
+		FilterLabel: strings.TrimSpace(asString(payload["filter_label"])),
+		GeneratedAt: time.Now().Format("2006-01-02 15:04:05"),
+	}
+	if meta.Title == "" {
+		meta.Title = "实时查询结果"
+	}
+	if meta.FilterLabel == "" {
+		meta.FilterLabel = "实时查询"
+	}
+	tracking := s.buildExportTrackingRows(rows, &meta)
+
+	data, err := excel.BuildTrackingWorkbook(tracking, meta)
 	if err != nil {
 		writeError(writer, http.StatusInternalServerError, err.Error())
 		return
 	}
-	filename := "arrival-times-" + time.Now().Format("20060102-150405") + ".xlsx"
 	writer.Header().Set("Content-Type",
 		"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-	writer.Header().Set("Content-Disposition", "attachment; filename=\""+filename+"\"")
+	writer.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{
+		"filename": exportFileName(payload["filename"], time.Now()),
+	}))
+	writer.Header().Set("Cache-Control", "no-store")
+	writer.Header().Set("X-Export-Rows", strconv.Itoa(len(tracking)))
 	writer.WriteHeader(http.StatusOK)
 	if _, err := writer.Write(data); err != nil {
 		log.Printf("写出导出文件失败：%v", err)
 	}
+}
+
+// buildExportTrackingRows 把实时查询页的一票映射成跟踪列表导出行。
+//
+// 字段名与前端 groupQueryRows 的输出一一对应；已经在跟踪表里的提单，
+// 顺手补上「跟踪状态 / 备注 / 加入时间 / 下次查询」，拼进工作台导出里也说得通。
+func (s *Server) buildExportTrackingRows(rows []map[string]any, meta *excel.TrackingMeta) []excel.TrackingRow {
+	tracked, lookupOK := s.trackedByAWB()
+	out := make([]excel.TrackingRow, 0, len(rows))
+	for index, raw := range rows {
+		awbNumber := strings.ToUpper(exportText(raw, "awb"))
+		isSplit := truthy(raw["is_split"])
+		batchCount := exportInt(raw["batch_count"])
+		row := excel.TrackingRow{
+			Seq:              index + 1,
+			AWB:              awbNumber,
+			Airline:          exportAirline(exportText(raw, "airline_name"), exportText(raw, "airline_code")),
+			FlightNo:         exportText(raw, "flight_no"),
+			Origin:           exportText(raw, "origin"),
+			Destination:      exportText(raw, "destination"),
+			Status:           exportText(raw, "status"),
+			Batch:            exportBatchText(isSplit, batchCount),
+			ArrivalTime:      exportText(raw, "arrival_time"),
+			ArrivalKind:      exportText(raw, "arrival_kind"),
+			ActualArrival:    exportText(raw, "actual_arrival"),
+			EstimatedArrival: exportText(raw, "estimated_arrival"),
+			PlannedArrival:   exportText(raw, "planned_arrival"),
+			LastCheckedAt:    exportText(raw, "last_checked_at"),
+			SourceURL:        exportText(raw, "source_url"),
+			Note:             exportText(raw, "note"),
+			OK:               true,
+		}
+		// 读不到跟踪表时留空，别把在跟的票说成「未加入跟踪」。
+		if lookupOK {
+			row.Tracking = "未加入跟踪"
+		}
+		// 前端显式带 ok:false 时才是失败；缺字段视为成功（与首页结果一致）。
+		if _, exists := raw["ok"]; exists {
+			row.OK = truthy(raw["ok"])
+		}
+		if pieces, ok := exportPieces(raw["pieces"]); ok {
+			row.Pieces = pieces
+			row.PiecesSet = true
+		}
+		if row.OK {
+			row.Result = "正常"
+		} else {
+			detail := exportText(raw, "error")
+			if detail == "" {
+				detail = "查询失败"
+			}
+			row.Result = "异常：" + detail
+		}
+		if item, found := tracked[awbNumber]; found {
+			row.Tracking = trackingState(*item)
+			if note := trackingText(item.Note); note != "" {
+				row.Note = note
+			}
+			row.CreatedAt = item.CreatedAt
+			row.NextCheckAt = trackingText(item.NextCheckAt)
+		}
+
+		out = append(out, row)
+		if meta != nil {
+			meta.Total++
+			item, found := tracked[awbNumber]
+			switch {
+			case found && item.Enabled:
+				meta.Active++
+			case found:
+				meta.Paused++
+			case lookupOK:
+				meta.Untracked++
+			}
+			if isSplit {
+				meta.Split++
+			}
+			if !row.OK {
+				meta.Error++
+			}
+		}
+	}
+	return out
+}
+
+// trackedByAWB 读出跟踪表里的提单（一次查询），导出时用来补跟踪状态与备注。
+// 第二个返回值是「是否真的读到了」：读不到时导出留空，不假装未加入跟踪。
+func (s *Server) trackedByAWB() (map[string]*workbench.Shipment, bool) {
+	result := map[string]*workbench.Shipment{}
+	if s.Workbench == nil {
+		return result, false
+	}
+	items, err := s.Workbench.ExportList(
+		workbench.ListFilter{Page: 1, PageSize: workbenchExportLimit}, workbenchExportLimit)
+	if err != nil {
+		log.Printf("导出时读取跟踪表失败：%v", err)
+		return result, false
+	}
+	for index := range items {
+		result[items[index].AWB] = &items[index]
+	}
+	return result, true
+}
+
+// exportText 取导出用的文本字段（缺字段、null、空白都返回空串）。
+func exportText(row map[string]any, key string) string {
+	value, exists := row[key]
+	if !exists || value == nil {
+		return ""
+	}
+	return strings.TrimSpace(fmt.Sprint(value))
+}
+
+// exportInt 取导出用的整数字段（缺字段按 0）。
+func exportInt(value any) int {
+	number, ok := numberValue(value)
+	if !ok {
+		return 0
+	}
+	return int(number)
+}
+
+// exportPieces 取件数；没有件数时返回 false，Excel 里留空而不是写 0。
+func exportPieces(value any) (int, bool) {
+	if value == nil {
+		return 0, false
+	}
+	if text, isText := value.(string); isText && strings.TrimSpace(text) == "" {
+		return 0, false
+	}
+	number, ok := numberValue(value)
+	if !ok {
+		return 0, false
+	}
+	return int(number), true
+}
+
+// exportAirline 航司名称 + 代码，例如「国泰货运 Cathay Cargo（160）」。
+func exportAirline(name, code string) string {
+	switch {
+	case name != "" && code != "":
+		return fmt.Sprintf("%s（%s）", name, code)
+	case name != "":
+		return name
+	default:
+		return code
+	}
+}
+
+// exportBatchText 分批列：与工作台跟踪列出的写法保持一致。
+func exportBatchText(isSplit bool, count int) string {
+	switch {
+	case isSplit:
+		return fmt.Sprintf("分批 %d 批", count)
+	case count > 1:
+		return fmt.Sprintf("多记录 %d 行", count)
+	default:
+		return "整票"
+	}
+}
+
+// exportFileName 用前端给的下载文件名（例如「实时查询-20261204-174512.xlsx」）；
+// 只保留文件名本身，去掉目录与 Windows 非法字符，过滤成空时退回默认名。
+func exportFileName(raw any, now time.Time) string {
+	fallback := "查询结果-" + now.Format("20060102-150405") + ".xlsx"
+	text, _ := raw.(string)
+	text = strings.ReplaceAll(strings.TrimSpace(text), `\`, "/")
+	if base := path.Base(text); base != "." && base != "/" {
+		text = base
+	}
+	text = strings.Map(func(char rune) rune {
+		if char < 0x20 || char == 0x7f || strings.ContainsRune(`<>:"|?*`, char) {
+			return -1
+		}
+		return char
+	}, text)
+	text = strings.TrimSpace(strings.Trim(text, "."))
+	if text == "" {
+		return fallback
+	}
+	if !strings.HasSuffix(strings.ToLower(text), ".xlsx") {
+		text += ".xlsx"
+	}
+	if runes := []rune(text); len(runes) > 80 {
+		text = string(runes[:76]) + ".xlsx"
+	}
+	return text
 }
 
 func (s *Server) handleDemoTrack(writer http.ResponseWriter, request *http.Request) {

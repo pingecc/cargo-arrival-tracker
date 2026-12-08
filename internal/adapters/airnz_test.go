@@ -124,3 +124,44 @@ func TestAirNZPlanOnlyFallback(t *testing.T) {
 		t.Errorf("arrival_kind = %v，期望 计划", record["arrival_kind"])
 	}
 }
+
+// 2026-12-07 用户反馈：086 还没到最终港就显示了落地时间——
+// 中转站 AKL 的 Received（RCF）被当成了落地。中转的 Received 不算落地，
+// 只认最终目的站（YVR）；在途时退回 booking 末段计划到达。
+func TestAirNZTransitReceivedIsNotArrival(t *testing.T) {
+	lines := []string{
+		"Track & trace",
+		"HKG – YVR",
+		"Booking information",
+		"HKG-AKL",
+		"AKL-YVR",
+		"Recorded history",
+		"Received",
+		"•",
+		"34 Pcs 734.00 kg Consignment received on flight NZ0080 at AKL",
+		"AKL•14 Nov 2026•09:41",
+		"Departed",
+		"•",
+		"34 Pcs 734.00 kg Consignment departed on flight NZ0080",
+		"HKG•13 Nov 2026•17:52",
+	}
+	events := airNZParseEvents(lines)
+	records := airNZBuildRecords(airNZBookings, events, lines)
+	if len(records) != 1 {
+		t.Fatalf("记录数 = %d，期望 1", len(records))
+	}
+	record := records[0]
+	if got, _ := record["arrival_time"].(string); got == "2026-11-14 09:41" {
+		t.Errorf("arrival_time = %v，中转 AKL 的 Received 不能当成落地时间", got)
+	}
+	if got, _ := record["arrival_time"].(string); got != "2026-11-14 13:30" {
+		t.Errorf("arrival_time = %v，期望 booking 末段计划 2026-11-14 13:30", got)
+	}
+	if got, _ := record["arrival_kind"].(string); got != "计划" {
+		t.Errorf("arrival_kind = %v，期望 计划", got)
+	}
+	if got, _ := record["destination"].(string); got != "YVR" {
+		t.Errorf("destination = %v，期望 YVR", got)
+	}
+}
+

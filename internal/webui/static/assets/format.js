@@ -283,9 +283,213 @@ export function splitMail(shipment, lang = 'en') {
   return { subject, body }
 }
 
-/** 导出文件名：优先用后端 Content-Disposition 里的名字，取不到再本地兜底。 */
-export function downloadFileName(header, stamp = fileStamp()) {
-  const fallback = `跟踪提单-${stamp}.xlsx`
+/* ------------------------------------------------------------ 实时查询汇总 */
+
+/** 查询结果里的文本字段：null/undefined/空白一律当空串，便于比较。 */
+function queryText(value) {
+  if (value === null || value === undefined) return ''
+  return String(value).trim()
+}
+
+/** 航班号去重后用「、」连接；超过 6 个只列前 6 个（与工作台导出同口径）。 */
+function queryFlightsText(flights) {
+  if (!flights.length) return ''
+  if (flights.length > 6) return `${flights.slice(0, 6).join('、')} 等 ${flights.length} 个航班`
+  return flights.join('、')
+}
+
+/** 一票的逐行明细（悬停提单号时提示：航班 / 航线 / 落地时间）。 */
+function queryHintText(records) {
+  const parts = []
+  for (const record of records) {
+    if (record.ok === false) continue
+    const flight = queryText(record.flight_no)
+    const origin = queryText(record.origin)
+    const destination = queryText(record.destination)
+    const route = origin && destination ? `${origin}→${destination}` : origin || destination
+    const arrivalTime = queryText(record.arrival_time)
+    const arrival = arrivalTime
+      ? [queryText(record.arrival_kind), arrivalTime].filter(Boolean).join(' ')
+      : ''
+    const line = [flight, route, arrival].filter(Boolean).join(' ')
+    if (line) parts.push(line)
+  }
+  if (parts.length > 3) return `${parts.slice(0, 3).join(' · ')} 等 ${parts.length} 条`
+  return parts.join(' · ')
+}
+
+/**
+ * 把逐行查询结果按提单汇总成「票」，口径与工作台跟踪列表（后端 store.summarizeResults）一致：
+ * - 状态取最后一条成功记录的航司状态；
+ * - 最新落地：所有记录都实际落地才算「实际」，否则取最晚的已知落地时间（预计/计划）；
+ * - 分批：≥2 条成功记录且带批次号；
+ * - 件数：成功记录的件数合计；
+ * - 结果：有失败记录就是异常，原因取第一条失败信息。
+ *
+ * 页面表格、导出 Excel 都用这一份结果，所以两处永远一致。
+ *
+ * @param {Array<object>} rows 查询结果行（/api/query、/api/batch 返回的原始行）
+ * @returns {Array<object>} 每票一行，字段名与工作台提单列表一致
+ */
+export function groupQueryRows(rows) {
+  const order = []
+  const groups = new Map()
+  for (const row of Array.isArray(rows) ? rows : []) {
+    if (!row || !row.awb) continue
+    const awb = String(row.awb).trim()
+    if (!awb) continue
+    let group = groups.get(awb)
+    if (!group) {
+      group = { awb, records: [] }
+      groups.set(awb, group)
+      order.push(awb)
+    }
+    group.records.push(row)
+  }
+  return order.map((awb) => summarizeQueryTicket(groups.get(awb)))
+}
+
+/** 一票的汇总（见 groupQueryRows 的口径说明）。 */
+function summarizeQueryTicket(group) {
+  const records = group.records
+  let okCount = 0
+  let failCount = 0
+  let airlineCode = ''
+  let airlineName = ''
+  let status = ''
+  let error = ''
+  let piecesTotal = 0
+  let hasPieces = false
+  let hasBatchLabel = false
+  let allActual = true
+  let lastCheckedAt = ''
+  let sourceURL = ''
+  let origin = ''
+  let destination = ''
+  let departureTime = ''
+  const flights = []
+  // 时间和类型必须来自同一条记录，避免出现「实际」配预计时间。
+  let latestAny = { time: '', kind: '' }
+  let latestActual = { time: '', kind: '' }
+  const latestByKind = { '实际': '', '预计': '', '计划': '' }
+
+  for (const record of records) {
+    if (record.ok === false) {
+      failCount += 1
+      if (!error) error = queryText(record.error) || '查询失败'
+      continue
+    }
+    okCount += 1
+    if (!airlineCode) airlineCode = queryText(record.airline_code)
+    if (!airlineName) airlineName = queryText(record.airline_name)
+    if (queryText(record.status)) status = queryText(record.status)
+    if (!sourceURL) sourceURL = queryText(record.source_url)
+    if (queryText(record.fetched_at) > lastCheckedAt) lastCheckedAt = queryText(record.fetched_at)
+    if (queryText(record.batch_label)) hasBatchLabel = true
+    if (!origin) origin = queryText(record.origin)
+    if (queryText(record.destination)) destination = queryText(record.destination)
+    if (!departureTime) departureTime = queryText(record.departure_time)
+    const flight = queryText(record.flight_no)
+    if (flight && !flights.includes(flight)) flights.push(flight)
+
+    const arrival = queryText(record.arrival_time)
+    const kind = queryText(record.arrival_kind)
+    if (arrival) {
+      if (arrival > latestAny.time) latestAny = { time: arrival, kind }
+      if (kind === '实际' && arrival > latestActual.time) latestActual = { time: arrival, kind }
+      if (latestByKind[kind] !== undefined && arrival > latestByKind[kind]) latestByKind[kind] = arrival
+    }
+    if (kind !== '实际') allActual = false
+
+    if (record.pieces !== null && record.pieces !== undefined && queryText(record.pieces) !== '') {
+      const value = Number(record.pieces)
+      if (Number.isFinite(value)) {
+        piecesTotal += value
+        hasPieces = true
+      }
+    }
+  }
+
+  const landed = okCount > 0 && allActual
+  const arrival = landed && latestActual.time ? latestActual : latestAny
+  const ok = failCount === 0
+  return {
+    awb: group.awb,
+    airline_code: airlineCode,
+    airline_name: airlineName,
+    status,
+    is_split: okCount >= 2 && hasBatchLabel,
+    batch_count: okCount,
+    pieces: hasPieces ? piecesTotal : null,
+    // 与跟踪列表同口径的「最新落地 / 落地类型」
+    arrival_time: arrival.time,
+    arrival_kind: arrival.kind,
+    // 导出用的三种口径
+    actual_arrival: latestByKind['实际'],
+    estimated_arrival: latestByKind['预计'],
+    planned_arrival: latestByKind['计划'],
+    // 航班/航线：页面与导出共用（工作台是分批汇总，实时查询是每票汇总）
+    flight_no: queryFlightsText(flights),
+    origin,
+    destination,
+    departure_time: departureTime,
+    last_checked_at: lastCheckedAt,
+    last_error: ok ? '' : error,
+    note: '',
+    source_url: sourceURL,
+    ok,
+    awb_hint: queryHintText(records),
+    records,
+  }
+}
+
+/**
+ * 一票的航班明细，给列表的「航班号 / 起飞站 / 目的站 / 起飞时间」四列用。
+ *
+ * - 实时查询的每票汇总已经带好这几个字段，直接用；
+ * - 工作台提单只有 batches，按批次汇总，口径与后端导出（workbench_export.go）一致：
+ *   航班按批次顺序去重、起飞站取第一趟、目的站取最后一趟；悬停提示列出每趟明细。
+ *
+ * @param {object} item 工作台提单（带 batches）或实时查询的一票汇总
+ * @returns {{flight_no: string, origin: string, destination: string, departure_time: string, hint: string}}
+ */
+export function flightInfo(item) {
+  if (!item) return { flight_no: '', origin: '', destination: '', departure_time: '', hint: '' }
+  if (!Array.isArray(item.batches)) {
+    return {
+      flight_no: queryText(item.flight_no),
+      origin: queryText(item.origin),
+      destination: queryText(item.destination),
+      departure_time: queryText(item.departure_time),
+      hint: queryText(item.awb_hint),
+    }
+  }
+  const flights = []
+  let origin = ''
+  let destination = ''
+  let departure = ''
+  for (const batch of item.batches) {
+    if (!batch) continue
+    const flight = queryText(batch.flight_no)
+    if (flight && !flights.includes(flight)) flights.push(flight)
+    if (!origin) origin = queryText(batch.origin)
+    if (queryText(batch.destination)) destination = queryText(batch.destination)
+    if (!departure) departure = queryText(batch.departure_time)
+  }
+  return {
+    flight_no: queryFlightsText(flights),
+    origin,
+    destination,
+    departure_time: departure,
+    hint: queryHintText(item.batches),
+  }
+}
+
+/**
+ * 导出文件名：优先用后端 Content-Disposition 里的名字，取不到再本地兜底。
+ * 兜底名默认按工作台跟踪列表，其他页面（如实时查询）可传 fallback 覆盖。
+ */
+export function downloadFileName(header, stamp = fileStamp(), fallback = `跟踪提单-${stamp}.xlsx`) {
   if (!header) return fallback
   const encoded = /filename\*=UTF-8''([^;]+)/i.exec(header)
   if (encoded) {

@@ -300,7 +300,19 @@ func airNZBuildRecords(bookings [][]string, events []airNZEvent, lines []string)
 			if event.Time != "" && (firstDeparture == "" || event.Time < firstDeparture) {
 				firstDeparture, firstDepartureKind = event.Time, "实际"
 			}
-		case "arrived at destination", "received":
+		case "arrived at destination":
+			if event.Time != "" && (lastArrival == "" || event.Time > lastArrival) {
+				lastArrival, lastArrivalKind = event.Time, "实际"
+				if station != "" {
+					destination = station
+				}
+			}
+		case "received":
+			// 中转站的 Received（RCF）只是过站，不算落地；只认最终目的站的
+			// （2026-12-07 用户反馈：还没到最终港就显示了中转落地时间）。
+			if destination != "" && station != "" && station != destination {
+				break
+			}
 			if event.Time != "" && (lastArrival == "" || event.Time > lastArrival) {
 				lastArrival, lastArrivalKind = event.Time, "实际"
 				if station != "" {

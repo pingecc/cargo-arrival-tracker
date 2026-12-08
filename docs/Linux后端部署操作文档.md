@@ -145,3 +145,53 @@ journalctl -u arrival-tracker --since today --no-pager | grep 014-24865153
 
 配置项（端口、令牌、并发、截图、代理）都在 `/etc/arrival-tracker/env`，改完 `sudo systemctl restart arrival-tracker`。
 轮询间隔/通知重试这类参数在网页「设置 → 轮询设置」里改，保存即生效，不用重启。
+
+## 7. 一键部署（Windows + WSL，日常改完代码用这个）
+
+不用再手工编译、scp、停服务。改完代码后，在仓库根目录任选一种：
+
+```powershell
+# 方式一：双击 deploy.bat，或在 cmd 里
+deploy.bat
+
+# 方式二：PowerShell
+powershell -ExecutionPolicy Bypass -File tools\deploy.ps1
+```
+
+脚本会依次完成：Windows 侧交叉编译 Linux 二进制 → **自动 git 提交** → 检查服务器（架构/服务/磁盘/规则差异）→
+停服务 → 备份旧二进制/规则/history.db 到 `/var/backups/arrival-tracker/` → 原子替换 →
+启动 → 健康检查与 SHA256 复核；**任何一步失败会自动回滚并重新拉起旧版本**。
+
+关于自动提交：
+
+- 编译通过后才提交，编译失败不会留下半成品提交
+- 只提交到本地仓库，**不会 push**（要推送请自己执行 `git push`）
+- 提交说明默认是 `deploy: <时间> 自动提交`，正文自动列出改动文件；可用 `-Message "说明"` 自定义
+- 工作区没有改动时自动跳过
+- 不想提交就加 `-NoCommit`（例如只想重装一次二进制）
+- `dist/`、`arrival-tracker*`、`*.bak-*` 等构建产物已在 `.gitignore` 里排除，不会被提交
+
+常用参数：
+
+```powershell
+deploy.bat -Test             # 部署前先跑 go test ./...
+deploy.bat -DryRun           # 只看计划，不动服务器
+deploy.bat -Yes              # 不确认（脚本/定时用）
+deploy.bat -Message "修 235 中介落地"   # 自定义提交说明
+deploy.bat -NoCommit         # 这次不自动提交
+deploy.bat -KeepConfig       # 不覆盖服务器上的 config/airlines.json
+deploy.bat -Rollback         # 回滚到最近一次备份
+deploy.bat -ListBackups      # 看服务器上有哪些备份
+deploy.bat -SetupSsh         # 换电脑时配一次 SSH 免密
+deploy.bat -CleanStray       # 顺手清掉服务器上误传的旧二进制
+```
+
+也可以不用 Windows 入口，直接在 WSL 里跑（产物已存在时）：
+
+```bash
+wsl -e bash tools/wsl-deploy.sh --skip-build --yes
+wsl -e bash tools/wsl-deploy.sh --rollback
+```
+
+> 注意：`data/`（history.db、浏览器 profile、截图）永远不会被覆盖，只备份 `history.db`；
+> 升级只换 `/opt/arrival-tracker/arrival-tracker` 这一个文件。

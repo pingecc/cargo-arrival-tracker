@@ -518,10 +518,9 @@ button.kpi:hover { border-color: #bfd3fb; background: var(--surface-hover); }
 /* .table-wrap 的 flex:1 1 0 会把 flex-basis 作为主轴尺寸，height 会被忽略，
    所以这里必须显式关掉 flex 伸缩，否则表格区会被压到 min-height 的 300px。 */
 .query-table-wrap { flex: 0 0 auto; height: 520px; min-height: 300px; overflow: auto; }
-.query-table { min-width: 1220px; }
+/* 列与工作台「跟踪提单」一致（少一列勾选），宽度交给 .dt 的 min-width，不再单独加宽。 */
 .query-table tbody tr { cursor: default; }
 .query-table tbody tr:hover { background: transparent; }
-.query-table td.cell-mono { color: var(--muted); }
 
 /* ---------------------------------------------------------------- notify page */
 .webhook-list { display: flex; flex-direction: column; gap: 8px; }

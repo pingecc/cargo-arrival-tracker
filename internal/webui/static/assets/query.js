@@ -1,30 +1,15 @@
-// 实时查询页：单票实时 / 多票批量轮询；结果可一键加入跟踪。
+// 实时查询页：单票实时 / 多票批量轮询；结果按票汇总后与工作台「跟踪提单」同一套列展示，
+// 可一键加入跟踪、导出 Excel。
 
 import {
-  $, action, api, bannerHtml, esc, icon, setBanner, state, tag, toast,
+  $, action, api, bannerHtml, esc, icon, saveBlob, setBusyButton, setBanner, state, toast,
 } from './core.js'
-import {
-  kind, kindTone, parseAWBs, pieces, statusTone, text,
-} from './format.js'
+import { downloadFileName, fileStamp, groupQueryRows, parseAWBs } from './format.js'
+import { LIST_COLUMNS, listCellsHtml, listHeadHtml } from './listview.js'
 import { load as loadDashboard } from './dashboard.js'
 
-const COLUMNS = [
-  { title: '#', width: 44, numeric: true },
-  { title: '提单号', width: 132 },
-  { title: '分批', width: 62 },
-  { title: '航司', width: 130 },
-  { title: '航班号', width: 110 },
-  { title: '起飞站', width: 72 },
-  { title: '目的站', width: 72 },
-  { title: '件数', width: 66 },
-  { title: '起飞时间', width: 130 },
-  { title: '落地时间', width: 130 },
-  { title: '类型', width: 62 },
-  { title: '状态', width: 90 },
-  { title: '结果', width: 100 },
-]
-
 let queryController = null
+let exportBusy = false
 
 function queryCountText() {
   const count = parseAWBs(state.queryInput).length
@@ -33,44 +18,23 @@ function queryCountText() {
   return `已识别 ${count} 个提单号 · 批量查询，可追踪进度`
 }
 
-function queryRowHtml(item, index) {
-  const seq = item.seq === null || item.seq === undefined ? index + 1 : item.seq
-  const batch = text(item.batch_label, '—')
-  const kindValue = kind(item.arrival_kind)
-  const status = text(item.status, '—')
-  const ok = Boolean(item.ok)
-  const error = text(item.error, '')
-  return `<tr>
-    <td class="num"><span class="mono muted">${esc(seq)}</span></td>
-    <td><span class="mono" style="font-weight:600">${esc(item.awb)}</span></td>
-    <td>${batch === '—' ? '<span class="faint">—</span>' : tag(batch, 'blue')}</td>
-    <td title="${esc(text(item.airline_name, ''))}">${esc(text(item.airline_name, '—'))}</td>
-    <td class="cell-mono">${esc(text(item.flight_no, '—'))}</td>
-    <td>${esc(text(item.origin, '—'))}</td>
-    <td>${esc(text(item.destination, '—'))}</td>
-    <td class="cell-mono">${esc(pieces(item.pieces))}</td>
-    <td class="cell-mono">${esc(text(item.departure_time, '—'))}</td>
-    <td>${text(item.arrival_time, '—') === '—'
-      ? '<span class="faint">—</span>'
-      : `<span class="cell-mono">${esc(item.arrival_time)}</span>`}</td>
-    <td>${kindValue === '—' ? '<span class="faint">—</span>' : tag(kindValue, kindTone(kindValue))}</td>
-    <td>${status === '—' ? '<span class="faint">—</span>' : tag(status, statusTone(status))}</td>
-    <td title="${esc(error)}">${ok ? tag('成功', 'green') : tag('失败', 'red')}</td>
-  </tr>`
+/** 结果统计：票数按提单算，行数是后端返回的原始记录数（分批一票多行）。 */
+function rowsCountText() {
+  return `${state.queryTickets.length} 票 · ${state.queryRows.length} 行`
+}
+
+/** 查询结果一行 = 一张提单（分批/多记录已在 groupQueryRows 里汇总）。 */
+function ticketRowHtml(ticket) {
+  return `<tr>${listCellsHtml(ticket)}</tr>`
 }
 
 function rowsHtml() {
-  if (!state.queryRows.length) {
-    return `<tr class="empty-row"><td colspan="${COLUMNS.length}"><div class="empty-box">
+  if (!state.queryTickets.length) {
+    return `<tr class="empty-row"><td colspan="${LIST_COLUMNS.length}"><div class="empty-box">
       <p>还没有查询结果。输入提单号后点「开始查询」。</p>
     </div></td></tr>`
   }
-  return state.queryRows.map(queryRowHtml).join('')
-}
-
-function headHtml() {
-  return `<thead><tr>${COLUMNS.map((column) => `<th${column.numeric ? ' class="num"' : ''}
-    style="width:${column.width}px">${column.title}</th>`).join('')}</tr></thead>`
+  return state.queryTickets.map(ticketRowHtml).join('')
 }
 
 export function mount(host) {
@@ -101,13 +65,17 @@ export function mount(host) {
       <div class="card-head">
         <div class="card-titles">
           <h2>查询结果</h2>
-          <p>查询结果可一键加入跟踪；分批运单按趟次分行</p>
+          <p>按票汇总，列与工作台「跟踪提单」一致；可一键加入跟踪</p>
         </div>
-        <span class="muted small" id="query-rows">${state.queryRows.length} 行</span>
+        <div class="card-actions">
+          <span class="muted small" id="query-rows">${esc(rowsCountText())}</span>
+          <button type="button" class="btn btn-secondary btn-sm" data-action="query-export" id="query-export"
+            title="把当前查询结果导出成 Excel（与工作台跟踪列表同一套列，含查询失败原因）">${icon('download')}导出 Excel</button>
+        </div>
       </div>
       <div class="table-wrap query-table-wrap">
         <table class="dt query-table" aria-label="实时查询结果">
-          ${headHtml()}
+          ${listHeadHtml()}
           <tbody id="query-body">${rowsHtml()}</tbody>
         </table>
       </div>
@@ -148,14 +116,18 @@ function syncButtons() {
   const cancel = $('#query-cancel')
   if (cancel) cancel.disabled = !state.queryBusy
   const add = $('[data-action="query-add"]')
-  if (add) add.disabled = state.queryBusy || state.queryRows.length === 0
+  if (add) add.disabled = state.queryBusy || state.queryTickets.length === 0
+  const exportButton = $('#query-export')
+  if (exportButton) {
+    exportButton.disabled = exportBusy || state.queryBusy || state.queryTickets.length === 0
+  }
 }
 
 function syncRows() {
   const body = $('#query-body')
   if (body) body.innerHTML = rowsHtml()
   const count = $('#query-rows')
-  if (count) count.textContent = `${state.queryRows.length} 行`
+  if (count) count.textContent = rowsCountText()
 }
 
 function syncProgress() {
@@ -174,6 +146,7 @@ function syncAll() {
 
 function setRows(rows) {
   state.queryRows = Array.isArray(rows) ? rows : []
+  state.queryTickets = groupQueryRows(state.queryRows)
   syncRows()
 }
 
@@ -242,7 +215,7 @@ async function runQuery() {
       const results = await api.query(awbs[0], controller.signal)
       if (seq !== state.querySeq) return
       setRows(results)
-      state.queryProgress = `查询完成，共 ${results.length} 行`
+      state.queryProgress = `查询完成：${state.queryTickets.length} 票 · ${results.length} 行`
       syncProgress()
       return
     }
@@ -321,6 +294,80 @@ function clearQuery() {
   syncAll()
 }
 
+/* ------------------------------------------------------------------ 导出 */
+
+/**
+ * 导出用的行：只带后端要渲染进表里的字段（航班 / 航线在页面上也有列，
+ * 导出的「航班号 / 起飞站 / 目的站」同样要用，所以一起传）。
+ */
+function exportPayload(tickets) {
+  return tickets.map((ticket) => ({
+    awb: ticket.awb,
+    airline_code: ticket.airline_code,
+    airline_name: ticket.airline_name,
+    status: ticket.status,
+    is_split: ticket.is_split,
+    batch_count: ticket.batch_count,
+    pieces: ticket.pieces,
+    flight_no: ticket.flight_no,
+    origin: ticket.origin,
+    destination: ticket.destination,
+    arrival_time: ticket.arrival_time,
+    arrival_kind: ticket.arrival_kind,
+    actual_arrival: ticket.actual_arrival,
+    estimated_arrival: ticket.estimated_arrival,
+    planned_arrival: ticket.planned_arrival,
+    last_checked_at: ticket.last_checked_at,
+    source_url: ticket.source_url,
+    ok: ticket.ok,
+    error: ticket.last_error,
+  }))
+}
+
+/**
+ * 导出屏幕上这份查询结果（后端不重新查航司，只按传过去的行生成文件）。
+ *
+ * Excel 与工作台「跟踪提单」导出是同一套列（同一个后端生成器），两份文件可以直接拼；
+ * 已经在跟踪表里的票，导出时还会带上跟踪状态、备注与加入时间。
+ */
+async function exportQueryResults(button) {
+  if (exportBusy || state.queryBusy) return
+  const tickets = state.queryTickets
+  if (!tickets.length) {
+    toast({ type: 'info', title: '还没有可导出的查询结果', duration: 2400 })
+    return
+  }
+  exportBusy = true
+  setBusyButton(button, true, '导出中…')
+  syncButtons()
+  const stamp = fileStamp()
+  const fallback = `实时查询-${stamp}.xlsx`
+  try {
+    const response = await api.exportResults(exportPayload(tickets), {
+      title: `实时查询结果 · ${tickets.length} 票 · ${state.queryRows.length} 行`,
+      filename: fallback,
+      filterLabel: '实时查询结果',
+    })
+    const exported = Number(response.headers.get('X-Export-Rows')) || tickets.length
+    saveBlob(
+      await response.blob(),
+      downloadFileName(response.headers.get('Content-Disposition'), stamp, fallback),
+    )
+    toast({
+      type: 'success',
+      title: `已导出 ${exported} 票`,
+      desc: `范围：当前查询结果 · ${state.queryRows.length} 行数据`,
+      duration: 3200,
+    })
+  } catch (error) {
+    setBanner(`导出失败：${error.message}`, true)
+  } finally {
+    exportBusy = false
+    setBusyButton(button, false)
+    syncButtons()
+  }
+}
+
 function unmount() {
   // 离开页面不取消查询：后端任务继续跑，回到页面还能看到进度。
 }
@@ -332,6 +379,7 @@ export function onKey() {
 action('query-run', () => runQuery())
 action('query-cancel', () => cancelQuery())
 action('query-add', () => addQueryResults())
+action('query-export', (element) => exportQueryResults(element))
 action('query-clear', () => clearQuery())
 
 export { unmount }

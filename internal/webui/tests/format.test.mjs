@@ -10,6 +10,8 @@ import {
   FILTERS,
   filterLabel,
   fileStamp,
+  flightInfo,
+  groupQueryRows,
   maskURL,
   notificationLine,
   notificationStatus,
@@ -96,6 +98,15 @@ test('筛选标签与导出文件名', () => {
     downloadFileName('attachment; filename*=UTF-8\'\'%E0%A4%A', '20261202-090507'),
     '跟踪提单-20261202-090507.xlsx',
   )
+  // 实时查询页可以用自己的兜底文件名。
+  assert.equal(
+    downloadFileName('', '20261202-090507', '实时查询-20261202-090507.xlsx'),
+    '实时查询-20261202-090507.xlsx',
+  )
+  assert.equal(
+    downloadFileName('attachment; filename*=UTF-8\'\'%E0%A4%A', '20261202-090507', '实时查询.xlsx'),
+    '实时查询.xlsx',
+  )
 })
 
 const SPLIT_SHIPMENT = {
@@ -166,4 +177,173 @@ test('splitMail 首批优先取实际落地批次，缺数据留占位符', () =
   const mail = splitMail(thin, 'zh')
   assert.equal(mail.subject, '分批到货通知 – 提单 999-00000005')
   assert.match(mail.body, /____/)
+})
+
+/* --------------------------------------------------------- 实时查询结果汇总 */
+
+function queryRecord(patch) {
+  return {
+    airline_code: '160',
+    airline_name: '国泰货运',
+    status: '预计到达',
+    fetched_at: '2026-11-13 15:00:00',
+    source_url: '/demo/track/160',
+    ok: true,
+    error: null,
+    ...patch,
+  }
+}
+
+test('groupQueryRows 按票汇总，口径与工作台跟踪列表一致', () => {
+  const rows = [
+    // 一票两批：一批已实际落地、一批预计
+    queryRecord({
+      awb: '160-19553936', batch_label: '1/2', pieces: 41, flight_no: 'CX001',
+      origin: 'HKG', destination: 'PVG', departure_time: '2026-11-11 08:00',
+      arrival_time: '2026-11-11 21:25', arrival_kind: '实际',
+    }),
+    queryRecord({
+      awb: '160-19553936', batch_label: '2/2', pieces: 6, flight_no: 'CX002',
+      origin: 'PVG', destination: 'JFK', departure_time: '2026-11-12 02:00',
+      arrival_time: '2026-11-13 08:10', arrival_kind: '预计',
+    }),
+    // 单票、整票实际落地
+    queryRecord({
+      awb: '888-12345678', airline_code: '888', airline_name: '演示航空', status: '已落地',
+      pieces: 12, flight_no: 'D8123', origin: 'PVG', destination: 'FRA',
+      arrival_time: '2026-11-20 10:00', arrival_kind: '实际',
+    }),
+    // 完全查不到的票
+    { awb: '999-12345678', ok: false, error: '未找到该提单的航司规则' },
+  ]
+
+  const tickets = groupQueryRows(rows)
+  assert.equal(tickets.length, 3)
+  assert.deepEqual(tickets.map((item) => item.awb), ['160-19553936', '888-12345678', '999-12345678'])
+
+  const split = tickets[0]
+  assert.equal(split.is_split, true)
+  assert.equal(split.batch_count, 2)
+  assert.equal(split.pieces, 47)                       // 件数合计
+  assert.equal(split.arrival_time, '2026-11-13 08:10')  // 还有预计批次时取最晚的已知落地
+  assert.equal(split.arrival_kind, '预计')
+  assert.equal(split.actual_arrival, '2026-11-11 21:25')
+  assert.equal(split.estimated_arrival, '2026-11-13 08:10')
+  assert.equal(split.planned_arrival, '')
+  assert.equal(split.flight_no, 'CX001、CX002')
+  assert.equal(split.origin, 'HKG')
+  assert.equal(split.destination, 'JFK')
+  assert.equal(split.departure_time, '2026-11-11 08:00')
+  assert.equal(split.last_checked_at, '2026-11-13 15:00:00')
+  assert.equal(split.ok, true)
+  assert.equal(split.last_error, '')
+  assert.match(split.awb_hint, /CX001 HKG→PVG 实际 2026-11-11 21:25/)
+
+  const single = tickets[1]
+  assert.equal(single.is_split, false)
+  assert.equal(single.batch_count, 1)
+  assert.equal(single.arrival_kind, '实际')
+  assert.equal(single.arrival_time, '2026-11-20 10:00')
+  assert.equal(single.actual_arrival, '2026-11-20 10:00')
+
+  const failed = tickets[2]
+  assert.equal(failed.ok, false)
+  assert.equal(failed.last_error, '未找到该提单的航司规则')
+  assert.equal(failed.batch_count, 0)
+  assert.equal(failed.pieces, null)
+  assert.equal(failed.arrival_time, '')
+})
+
+test('groupQueryRows 部分批次失败：结果算异常，落地仍取成功批次', () => {
+  const rows = [
+    queryRecord({ awb: '777-87654321', airline_name: '示例货运', status: '运输中',
+      flight_no: 'S7496', origin: 'FRA', destination: 'JFK',
+      arrival_time: '2026-11-15 18:00', arrival_kind: '预计' }),
+    { awb: '777-87654321', ok: false, error: '批次 2 查询超时' },
+  ]
+  const [ticket] = groupQueryRows(rows)
+  assert.equal(ticket.ok, false)                     // 有失败记录 → 结果异常
+  assert.equal(ticket.last_error, '批次 2 查询超时')
+  assert.equal(ticket.arrival_time, '2026-11-15 18:00')  // 成功批次的时间仍保留
+  assert.equal(ticket.arrival_kind, '预计')
+  assert.equal(ticket.batch_count, 1)
+})
+
+test('groupQueryRows 全部批次实际落地时最新落地取最晚的实际时间', () => {
+  const rows = [
+    queryRecord({ awb: '111-00000001', batch_label: '1/2', pieces: 5,
+      arrival_time: '2026-11-11 10:00', arrival_kind: '实际' }),
+    queryRecord({ awb: '111-00000001', batch_label: '2/2', pieces: 7,
+      arrival_time: '2026-11-12 09:00', arrival_kind: '实际' }),
+  ]
+  const [ticket] = groupQueryRows(rows)
+  assert.equal(ticket.arrival_kind, '实际')
+  assert.equal(ticket.arrival_time, '2026-11-12 09:00')
+  assert.equal(ticket.actual_arrival, '2026-11-12 09:00')
+  assert.equal(ticket.is_split, true)
+})
+
+test('groupQueryRows 多记录但没有批次号时不算分批，空输入返回空数组', () => {
+  const rows = [
+    queryRecord({ awb: '222-00000002', flight_no: 'AB1', arrival_time: '2026-11-11 10:00', arrival_kind: '预计' }),
+    queryRecord({ awb: '222-00000002', flight_no: 'AB2', arrival_time: '2026-11-12 10:00', arrival_kind: '预计' }),
+  ]
+  const [ticket] = groupQueryRows(rows)
+  assert.equal(ticket.batch_count, 2)
+  assert.equal(ticket.is_split, false)   // 没有批次号 → 工作台口径是「多记录」
+  assert.equal(ticket.flight_no, 'AB1、AB2')
+
+  assert.deepEqual(groupQueryRows([]), [])
+  assert.deepEqual(groupQueryRows(undefined), [])
+  assert.deepEqual(groupQueryRows([null, { awb: '' }]), [])
+})
+
+/* ---------------------------------------------------------------- 航班明细列 */
+
+test('flightInfo 工作台按批次汇总航班四列，口径与后端导出一致', () => {
+  const shipment = {
+    awb: '160-19553936',
+    batches: [
+      {
+        flight_no: 'CX001', origin: 'HKG', destination: 'PVG',
+        departure_time: '2026-11-11 08:00', arrival_time: '2026-11-11 21:25',
+        arrival_kind: '实际', ok: true,
+      },
+      {
+        flight_no: 'CX002', origin: 'PVG', destination: 'JFK',
+        departure_time: '2026-11-12 02:00', arrival_time: '2026-11-13 08:10',
+        arrival_kind: '预计', ok: true,
+      },
+      // 同一航班重复出现只算一次；失败批次对起飞站/目的站没有贡献
+      { flight_no: 'CX001', origin: '', destination: '', ok: false },
+    ],
+  }
+
+  const info = flightInfo(shipment)
+  assert.equal(info.flight_no, 'CX001、CX002')          // 按批次顺序去重
+  assert.equal(info.origin, 'HKG')                      // 第一趟有航站的批次
+  assert.equal(info.destination, 'JFK')                 // 最后一趟有航站的批次
+  assert.equal(info.departure_time, '2026-11-11 08:00')  // 第一趟起飞时间
+  assert.match(info.hint, /CX001 HKG→PVG 实际 2026-11-11 21:25/)
+  assert.match(info.hint, /CX002 PVG→JFK 预计 2026-11-13 08:10/)
+})
+
+test('flightInfo 实时查询直接用每票汇总字段，空值不会报错', () => {
+  const ticket = {
+    flight_no: 'D8123', origin: 'PVG', destination: 'FRA',
+    departure_time: '2026-11-20 08:00', awb_hint: 'D8123 PVG→FRA 实际 2026-11-20 10:00',
+  }
+  assert.deepEqual(flightInfo(ticket), {
+    flight_no: 'D8123', origin: 'PVG', destination: 'FRA',
+    departure_time: '2026-11-20 08:00', hint: 'D8123 PVG→FRA 实际 2026-11-20 10:00',
+  })
+
+  // 查不到任何航班的票：四列都留空，由单元格显示「—」
+  assert.deepEqual(flightInfo({ flight_no: '', origin: null, destination: undefined }), {
+    flight_no: '', origin: '', destination: '', departure_time: '', hint: '',
+  })
+  assert.deepEqual(flightInfo(null), {
+    flight_no: '', origin: '', destination: '', departure_time: '', hint: '',
+  })
+  assert.equal(flightInfo({ batches: [] }).flight_no, '')
 })

@@ -95,7 +95,10 @@ export const state = {
   queryBusy: false,
   queryNotice: '',
   queryProgress: '',
+  /** 后端返回的逐行结果（分批一票多行）。 */
   queryRows: [],
+  /** 按提单汇总后的每票一行（列与工作台跟踪列表一致，页面和导出都用它）。 */
+  queryTickets: [],
   querySeq: 0,
 
   webhooks: [],
@@ -311,6 +314,20 @@ export const api = {
     request('/api/batch', { method: 'POST', body: { awbs }, signal, timeout: 60000 }),
   batchStatus: (jobId, signal) =>
     request(`/api/batch/${encodeURIComponent(jobId)}`, { signal, timeout: 20000 }),
+
+  /**
+   * 把页面上已有的结果（实时查询当前结果）导出成 xlsx。
+   * 后端只按传过去的行生成文件，不再查库，导出内容与屏幕一致；
+   * 版式与工作台跟踪列表导出相同（同一套列），两份文件可以直接拼。
+   */
+  exportResults: (results, { title, filename, filterLabel } = {}) =>
+    request('/api/export', {
+      method: 'POST',
+      body: { results, title, filename, filter_label: filterLabel },
+      raw: true,
+      timeout: 120000,
+    }),
+
   importFile: (file, signal) => {
     const body = new FormData()
     body.append('file', file)
@@ -599,6 +616,20 @@ export function openExternal(raw) {
     }
   }
   window.open(url, '_blank', 'noopener,noreferrer')
+}
+
+/** 把接口返回的二进制（xlsx 等）下载到本地；工作台和实时查询共用。 */
+export function saveBlob(blob, filename) {
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  link.rel = 'noopener'
+  document.body.append(link)
+  link.click()
+  link.remove()
+  // 下载是异步的，稍后再回收 blob，避免刚点就失效。
+  setTimeout(() => URL.revokeObjectURL(url), 5000)
 }
 
 /* ------------------------------------------------------------------ 小工具 */

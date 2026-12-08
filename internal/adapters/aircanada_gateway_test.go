@@ -72,3 +72,48 @@ func anyvalIntValue(value any) int {
 	}
 	return -1
 }
+
+// 2026-12-07 用户反馈：014 已落地但没显示落地时间——目的站的 FAR/AWA/NFD 事件
+// 缺航班号或件数时，旧的分批解析直接落到「在途兜底」，落地时间是空或预计。
+// 此时应按已到港处理：取目的站最新到达事件的实际时间。
+func TestACGatewayLandedWithoutBatchDetails(t *testing.T) {
+	payload := map[string]any{
+		"trackingResponse": map[string]any{
+			"shipmentDetails": map[string]any{
+				"awb": "01424816956",
+				"routing": map[string]any{
+					"origin":      map[string]any{"station": "YVR"},
+					"destination": map[string]any{"station": "YYZ"},
+				},
+				"awbInfo": map[string]any{
+					"packageDetails": map[string]any{"pieces": 74},
+				},
+			},
+			"statusHistory": []any{
+				map[string]any{"statusDetail": map[string]any{
+					"current": "DEP", "date": "2026-12-01", "time": "11:04",
+					"stationCode": "YVR", "flight": "AC008/01DEC26"}},
+				map[string]any{"statusDetail": map[string]any{
+					"current": "FAR", "date": "2026-12-02", "time": "07:10",
+					"stationCode": "YYZ", "flight": ""}}, // 缺航班号/件数
+			},
+		},
+	}
+	records := acRecordsFromGateway(payload)
+	if len(records) != 1 {
+		t.Fatalf("应解析出 1 条整票记录，实际 %d", len(records))
+	}
+	record := records[0]
+	if got := record["arrival_time"]; got != "2026-12-02 07:10" {
+		t.Errorf("arrival_time = %v，期望目的站 FAR 实际 2026-12-02 07:10", got)
+	}
+	if got := record["arrival_kind"]; got != "实际" {
+		t.Errorf("arrival_kind = %v，期望 实际", got)
+	}
+	if got := record["destination"]; got != "YYZ" {
+		t.Errorf("destination = %v，期望 YYZ", got)
+	}
+	if got := anyvalIntValue(record["pieces"]); got != 74 {
+		t.Errorf("pieces = %v，期望 74", got)
+	}
+}

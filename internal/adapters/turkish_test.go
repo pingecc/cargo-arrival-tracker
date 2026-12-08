@@ -85,6 +85,63 @@ func TestTurkishBuildRecordsEmpty(t *testing.T) {
 	}
 }
 
+// 2026-12-07 用户反馈：CAN→IST→YYZ 多程票，中转 IST 已 RCF（实际），
+// 终点 YYZ 还没落地。落地时间应显示终点段的预计（DEP 行带的 ETA），
+// 而不是把中转 IST 的实际到港当成最终落地。
+func TestTurkishTransitArrivalNotFinalDestination(t *testing.T) {
+	rows := [][]string{
+		{"RCS", "Shipment Accepted", "CAN", "", "48 / 873 kg", "48 / 873 kg", "01.12.2026 18:59", "", ""},
+		{"DEP", "Shipment Departed", "CAN", "TK6575", "48 / 873 kg", "48 / 873 kg", "03.12.2026 22:10", "04.12.2026 01:56", "03.12.2026 20:00"},
+		{"RCF", "Shipment Received From Flight", "IST", "TK6575", "48 / 873 kg", "48 / 873 kg", "04.12.2026 01:56", "04.12.2026 01:56", "03.12.2026 20:00"},
+		{"DEP", "Shipment Departed", "IST", "TK6019", "48 / 873 kg", "48 / 873 kg", "05.12.2026 03:48", "05.12.2026 21:00", "04.12.2026 18:05"},
+	}
+	payload := turkishPayload{Rows: rows, Summary: turkishSummary{To: "Toronto (YYZ)"}}
+	records := turkishBuildRecords(payload)
+	if len(records) != 1 {
+		t.Fatalf("记录数 = %d", len(records))
+	}
+	record := records[0]
+	if got := record["destination"]; got != "YYZ" {
+		t.Errorf("destination = %v，期望 YYZ", got)
+	}
+	if got := record["arrival_time"]; got != "2026-12-05 21:00" {
+		t.Errorf("arrival_time = %v，期望终点段预计 2026-12-05 21:00（不能是中转 2026-12-04 01:56）", got)
+	}
+	if got := record["arrival_kind"]; got != "预计" {
+		t.Errorf("arrival_kind = %v，期望 预计", got)
+	}
+}
+
+// 概览没拿到 To 时，也不能用中转站的 RCF 当落地；用最深一段的 ETA。
+func TestTurkishTransitArrivalWithoutSummaryTo(t *testing.T) {
+	rows := [][]string{
+		{"RCS", "Shipment Accepted", "CAN", "", "48 / 873 kg", "48 / 873 kg", "01.12.2026 18:59", "", ""},
+		{"RCF", "Shipment Received From Flight", "IST", "TK6575", "48 / 873 kg", "48 / 873 kg", "04.12.2026 01:56", "04.12.2026 01:56", "03.12.2026 20:00"},
+		{"DEP", "Shipment Departed", "IST", "TK6019", "48 / 873 kg", "48 / 873 kg", "05.12.2026 03:48", "05.12.2026 21:00", "04.12.2026 18:05"},
+	}
+	records := turkishBuildRecords(turkishPayload{Rows: rows})
+	if len(records) != 1 {
+		t.Fatalf("记录数 = %d", len(records))
+	}
+	if got := records[0]["arrival_time"]; got != "2026-12-05 21:00" {
+		t.Errorf("arrival_time = %v，期望最深一段预计 2026-12-05 21:00", got)
+	}
+}
+
+// 终点已实际落地时，中转 RCF 不能覆盖终点的实际时间。
+func TestTurkishFinalArrivalWinsOverTransit(t *testing.T) {
+	rows := [][]string{
+		turkishRealRows[4], // RCF IST 14.11 05:28（实际）
+		turkishRealRows[7], // RCF YYZ 14.11 22:01（实际）
+	}
+	payload := turkishPayload{Rows: rows, Summary: turkishSummary{To: "Toronto (YYZ)"}}
+	records := turkishBuildRecords(payload)
+	if got := records[0]["arrival_time"]; got != "2026-11-14 22:01" {
+		t.Errorf("arrival_time = %v，期望终点实际 2026-11-14 22:01", got)
+	}
+}
+
+
 func TestTurkishStatusLabels(t *testing.T) {
 	cases := map[string]string{
 		"Shipment Delivered":             "已交付",
