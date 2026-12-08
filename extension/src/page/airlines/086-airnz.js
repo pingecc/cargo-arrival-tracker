@@ -9,19 +9,24 @@
 //
 //   1) 页面已经在结果上（URL 带 awb，或用户手动查过）→ 直接读；
 //   2) 否则填单（input[name=awb] 之类）→ 点 Track / 回车 → 等 Booking information；
-//   3) Recorded history 默认只展开第一段航段，其余段要点击「XXX-YYY」段标签才切换
-//      （React 合成事件，Go 用 CDP 真实鼠标事件）。插件里用 ctx.dom.click（带
-//      pointer/mouse 全套事件），**能否被 React 接收需联调确认**；点不动的段会
-//      自动跳过，只用已读到的段。
+//   3) Recorded history 默认只展开第一段航段，其余段要点「XXX-YYY」段标签才切换。
+//      标签是 [role=tab] 的 button；CDP 真实鼠标点会被透明浮层挡住（2026-12-08
+//      实测 elementFromPoint 落在 DIV 上、React 收不到），必须往**标签按钮**上派发
+//      pointer/mouse 全套事件（ctx.dom.click 正是这么做的），点完确认 aria-selected
+//      变了再读，切不动的段自动跳过。
 //
-// 为什么没有复刻 cargoMultiTrack 响应：Go 版并没有自己发这个请求（它是页面自己发、
-// rod 只是监听网络），响应字段名没有真实报文可对；等联调抓到 JSON 再补接口路径，
-// 现在以 DOM 为准（与 Go 的落地口径完全一致）。
+// 为什么没有复刻 cargoMultiTrack 响应：Go 版也只**监听**页面自己发的这个请求
+// （用 CDP Network 拿响应体），插件在页面里拿不到响应体，所以仍以 DOM 为准；
+// 两端口径必须一致，任何一侧改口径都要同步另一侧。
 //
 // 落地口径与 internal/adapters/airnz.go 一致：
-//   - 起飞 = 时间最早的 Departed；落地 = 时间最晚的 Arrived at Destination / Received；
-//   - 没有落地事件时用 Booking information 最后一行的计划到达兜底（口径「计划」）；
-//   - 状态 = 规范化时间最新的那个事件；
+//   - 起飞 = 时间最早的 Departed；
+//   - 落地只认**最终目的港**（Booking information 最后一行的 To）的
+//     Arrived at Destination / Received；中转站（如 AKL）的到达、收货不算落地
+//     （2026-12-08 用户反馈：086 显示第一段的落地时间，要显示第二段的）。
+//     还没到最终目的港时用最后一段的计划到达兜底（口径「计划」）；
+//   - 状态 = 目的港上最新的事件；目的港还没事件时取最深一段里最新的那条
+//     （各站都是当地时间，不能跨段直接比字符串）；
 //   - 件数取 Booking information 的 Pcs 列，没有就用汇总行「N pcs」；
 //   - 整票一行（Go 版也不分批）。
 //
@@ -68,7 +73,6 @@
   // 汇总行：HKG – YVR（注意是 en dash）/ 34 pcs / 734 kg
   const ROUTE_RE = /^([A-Z]{3})\s*[–-]\s*([A-Z]{3})$/;
   const PCS_RE = /^(\d+)\s*pcs$/;
-  const SEGMENT_LABEL_RE = /^[A-Z]{3}-[A-Z]{3}$/;
   const DOT_RE = /[•·]/g;
 
   const str = (value) => (value === null || value === undefined ? '' : String(value)).trim();
@@ -150,6 +154,9 @@
   /**
    * Booking information + 全部段事件 -> 系统记录（单测直接调 parse）。
    * 纯函数：不碰 DOM、不发请求。
+   *
+   * events 带 segment（第几段 Recorded history，0 起），用于「状态取最深一段」，
+   * 避免各站当地时间跨段比大小（AKL 22:14 起飞 vs YVR 13:57 落地）。
    */
   function buildRecords(bookings, events, lines, now = new Date()) {
     if (!bookings.length && !events.length) return [];
@@ -162,25 +169,26 @@
 
     for (const row of bookings) {
       // From / To / Flight / Status / SchedDep / SchedArr / Pcs / Weight
-      if (row.length >= 8) {
-        if (!origin) origin = str(row[0]).toUpperCase();
-        destination = str(row[1]).toUpperCase();
-        const flight = str(row[2]).toUpperCase();
-        if (flight && !seenFlight.has(flight)) {
-          seenFlight.add(flight);
-          flights.push(flight);
-        }
-        if (!piecesText) piecesText = str(row[6]);
+      if (row.length < 8) continue;
+      if (!origin) origin = str(row[0]).toUpperCase();
+      // 最后一行就是最终目的港；中转站的到达事件不会覆盖它。
+      const to = str(row[1]).toUpperCase();
+      if (to) destination = to;
+      const flight = str(row[2]).toUpperCase();
+      if (flight && !seenFlight.has(flight)) {
+        seenFlight.add(flight);
+        flights.push(flight);
       }
+      if (!piecesText) piecesText = str(row[6]);
     }
 
     // 汇总行兜底（HKG – YVR / 34 pcs）
     for (const line of lines) {
-      if (!origin) {
+      if (!origin || !destination) {
         const match = ROUTE_RE.exec(line);
         if (match) {
-          origin = match[1];
-          destination = match[2];
+          origin = origin || match[1];
+          destination = destination || match[2];
         }
       }
       if (!piecesText) {
@@ -192,14 +200,15 @@
     let lastArrival = '';
     let lastArrivalKind = '';
     let firstDeparture = '';
-    let status = '';
-    let statusTime = '';
-    // 页面 Recorded history 默认 Newest 排序，但多段合并后顺序不可靠：
-    // 起飞取最早、落地取最晚、状态取时间最新，全部按规范化时间比较。
-    let lastEventLabel = '';
+    let destinationStatus = '';
+    let destinationStatusTime = '';
+    let deepestSegment = -1;
+    let deepestStatus = '';
+    let deepestStatusTime = '';
+    let lastEventStatus = '';
     for (const event of events) {
       const station = firstNonEmpty(event.station, event.atStation);
-      if (event.time) lastEventLabel = event.status;
+      if (event.time && event.status) lastEventStatus = event.status;
       switch (str(event.label).toLowerCase()) {
         case 'departed':
           // 起飞取时间最早的一条 Departed（Go 版另带 departure_kind，
@@ -210,27 +219,43 @@
           break;
         case 'arrived at destination':
         case 'received':
-          if (event.time && (!lastArrival || event.time > lastArrival)) {
+          if (!event.time) break;
+          // 中转站的到达/收货只是过站，不算落地：只认最终目的港。
+          if (destination && station && station !== destination) break;
+          if (!lastArrival || event.time > lastArrival) {
             lastArrival = event.time;
             lastArrivalKind = '实际';
-            if (station) destination = station;
           }
+          if (!destination && station) destination = station;
           break;
         case 'collected':
         case 'delivered':
           // 提货/交付站即最终目的站；站为空时保留已有目的站（不学 Go 那样清空）。
-          if (event.time && station) destination = station;
+          if (!destination && station) destination = station;
           break;
         default:
           break;
       }
-      if (event.status && event.time && event.time >= statusTime) {
-        statusTime = event.time;
-        status = event.status;
+      if (!event.status || !event.time) continue;
+      if (destination && station === destination) {
+        if (!destinationStatusTime || event.time >= destinationStatusTime) {
+          destinationStatus = event.status;
+          destinationStatusTime = event.time;
+        }
+      }
+      const segment = typeof event.segment === 'number' ? event.segment : 0;
+      if (segment > deepestSegment) {
+        deepestSegment = segment;
+        deepestStatus = event.status;
+        deepestStatusTime = event.time;
+      } else if (segment === deepestSegment && (!deepestStatusTime || event.time >= deepestStatusTime)) {
+        deepestStatus = event.status;
+        deepestStatusTime = event.time;
       }
     }
 
-    // booking 表里的计划到达时间兜底（最后一段 Scheduled Arrival）
+    // booking 表里的计划到达时间兜底（最后一段 Scheduled Arrival）：
+    // 还没到最终目的港时用「计划」，不拿中转站的到达冒充落地。
     if (!lastArrival && bookings.length) {
       const last = bookings[bookings.length - 1];
       if (last.length >= 6) {
@@ -241,7 +266,7 @@
         }
       }
     }
-    if (!status && lastEventLabel) status = lastEventLabel;
+    const status = destinationStatus || deepestStatus || lastEventStatus;
 
     let pieces = null;
     const value = Number.parseInt(str(piecesText), 10);
@@ -261,15 +286,33 @@
   }
 
   /**
-   * DOM 抽取结果 { bookings, lines }（或只给 lines）-> 系统记录。
-   * 多段 Recorded history 合并成 line 序列后，事件在这里统一去重。
+   * payload -> 系统记录。支持两种写法：
+   *   { bookings, lines }                      —— 单段 / 已合并的行序列
+   *   { bookings, segments: [{label, lines}] } —— run() 逐段读到的行序列
+   * 每个分组记一个 segment 序号（用于「状态取最深一段」），重复事件统一去重。
    */
   function parse(payload, now = new Date()) {
     const source = asMap(payload);
     const bookings = asList(source.bookings).map((row) => asList(row).map((value) => str(value)));
-    const lines = asList(source.lines).map((line) => str(line)).filter(Boolean);
-    const events = dedupeEvents(parseEvents(lines, now));
-    return buildRecords(bookings, events, lines, now);
+    const groups = [];
+    for (const item of asList(source.segments)) {
+      const groupLines = asList(asMap(item).lines).map((line) => str(line)).filter(Boolean);
+      if (groupLines.length) groups.push(groupLines);
+    }
+    if (!groups.length) {
+      const single = asList(source.lines).map((line) => str(line)).filter(Boolean);
+      if (single.length) groups.push(single);
+    }
+    const events = [];
+    const lines = [];
+    groups.forEach((groupLines, index) => {
+      lines.push(...groupLines);
+      for (const event of parseEvents(groupLines, now)) {
+        event.segment = index;
+        events.push(event);
+      }
+    });
+    return buildRecords(bookings, dedupeEvents(events), lines, now);
   }
 
   // =========================================================================
@@ -352,52 +395,54 @@
     return pageText().split('\n').map((line) => line.trim()).filter(Boolean);
   }
 
-  /** 航段标签（HKG-AKL 之类叶子节点），用于逐段切换 Recorded history。 */
-  function readSegments(ctx) {
-    const segments = [];
-    const seen = new Set();
-    for (const element of ctx.dom.qa('*')) {
-      if (element.children.length !== 0) continue;
-      const label = str(element.textContent);
-      if (!SEGMENT_LABEL_RE.test(label)) continue;
-      if (seen.has(label)) continue;
-      // 与 Go 一致：用屏幕坐标排除隐藏节点（比 getComputedStyle 便宜）。
+  /** 航段标签（[role=tab] 的按钮），用于逐段切换 Recorded history。 */
+  function readTabs(ctx) {
+    const tabs = [];
+    for (const element of ctx.dom.qa('[role=tab]')) {
+      const label = str(element.innerText || element.textContent);
+      if (!label) continue;
       const rect = element.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) continue;
-      seen.add(label);
-      segments.push({ label, element });
+      tabs.push({ label, element });
     }
-    return segments;
+    return tabs;
   }
 
-  function findSegmentElement(label) {
-    for (const element of document.querySelectorAll('*')) {
-      if (element.children.length !== 0) continue;
-      if (str(element.textContent) !== label) continue;
-      const rect = element.getBoundingClientRect();
-      if (rect.width > 0 && rect.height > 0) return element;
-    }
-    return null;
+  /** 当前选中（aria-selected / data-state=active）的段标签文字。 */
+  function activeTabLabel() {
+    const tab = document.querySelector('[role=tab][aria-selected=true]')
+      || document.querySelector('[role=tab][data-state=active]');
+    return tab ? str(tab.innerText || tab.textContent) : '';
   }
 
   /**
-   * 点击段标签切换 Recorded history。
-   * 注意：Go 里 JS element.click() 点不动（React 合成事件），必须真实鼠标事件；
-   * 插件用 ctx.dom.click 派发 pointer/mouse 全套事件，是否被接收需联调确认。
+   * 点击段标签切换 Recorded history，等它真正选中（最多 3 秒）。
+   * 必须点 [role=tab] 的按钮本身：它的可点区域被透明浮层盖住，坐标点击会落在浮层上
+   * （2026-12-08 实测），ctx.dom.click 直接往元素派发 pointer/mouse 全套事件才有效。
    */
-  async function clickSegment(ctx, label) {
-    const element = findSegmentElement(label);
-    if (!element) return false;
-    ctx.dom.scrollTo(element);
-    await AT.sleep(250);
-    ctx.dom.click(element);
-    await AT.sleep(1200);
-    return true;
+  async function clickTab(ctx, tab) {
+    try {
+      ctx.dom.scrollTo(tab.element);
+      await AT.sleep(200);
+      ctx.dom.click(tab.element);
+    } catch {
+      return false;
+    }
+    const deadline = Date.now() + 3000;
+    while (Date.now() < deadline) {
+      if (activeTabLabel() === tab.label) {
+        // 选中态和列表是同一次 React 提交，留一点余量再让调用方读行。
+        await AT.sleep(300);
+        return true;
+      }
+      await AT.sleep(200);
+    }
+    return false;
   }
 
-  /** 读一次页面：Booking 表 + body 行 + 段标签。 */
+  /** 读一次页面：Booking 表 + body 行。 */
   function readPayload(ctx) {
-    return { bookings: readBookings(ctx), lines: readLines(), segments: readSegments(ctx) };
+    return { bookings: readBookings(ctx), lines: readLines() };
   }
 
   const NUMBER_HINT = /awb|air\s*waybill|waybill|document/i;
@@ -521,14 +566,15 @@
         initial = readPayload(ctx);
       }
 
-      // 3) 逐段展开 Recorded history（其余段要点击段标签才切换）
-      const lines = initial.lines.slice();
-      for (const segment of initial.segments) {
-        if (!(await clickSegment(ctx, segment.label))) continue;
-        lines.push(...readLines());
+      // 3) 逐段展开 Recorded history：默认只展开第一段，其余段点标签切换。
+      const groups = [{ label: '', lines: initial.lines.slice() }];
+      const tabs = readTabs(ctx);
+      for (let index = 1; index < tabs.length; index += 1) {
+        if (!(await clickTab(ctx, tabs[index]))) continue;
+        groups.push({ label: tabs[index].label, lines: readLines() });
       }
 
-      const records = parse({ bookings: initial.bookings, lines });
+      const records = parse({ bookings: initial.bookings, segments: groups });
       if (!records.length) {
         throw new AT.ATError(
           `新西兰航空结果区已渲染，但没解析出 ${awb} 的运输事件（可能单号不存在或页面结构变了）`,

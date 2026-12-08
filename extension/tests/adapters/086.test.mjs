@@ -82,11 +82,81 @@ test('新西兰 086：两段合并后落地 YVR、状态取最新事件', async 
   assert.equal(record.milestones, undefined);
 });
 
-test('新西兰 086：只展开第一段时落地仍是 AKL', async () => {
+test('新西兰 086：只展开第一段时不能拿中转站 AKL 冒充落地', async () => {
+  // DOM 默认只展开第一段（HKG-AKL）；AKL 只是中转站，落地退回订舱末段（YVR）
+  // 的计划到达（2026-12-08 用户反馈：要显示第二段的落地时间）。
   const { parse } = await loadAdapter('../../src/page/airlines/086-airnz.js', '086');
   const [record] = parse({ bookings: BOOKINGS, lines: LINES_SEG_1 }, NOW);
-  assert.equal(record.arrival_time, '2026-11-14 09:41');
-  assert.equal(record.destination, 'AKL');
+  assert.equal(record.arrival_time, '2026-11-14 13:30');
+  assert.equal(record.arrival_kind, '计划');
+  assert.equal(record.destination, 'YVR');
+});
+
+test('新西兰 086：第二段落地在时钟上更早也要取第二段（西飞跨时区）', async () => {
+  // 第一段 AKL 当地 18:20 到达，第二段 YVR 当地次日 10:05 到达：
+  // 「取最晚时间」会挑错段，落地必须按最终目的港认。
+  const lines = [
+    'HKG – YVR',
+    'Arrived at Destination',
+    '•',
+    '37 Pcs 780.00 kg Consignment arrived on flight NZ0080 at AKL',
+    'AKL•06 Dec 2026•18:20',
+    'Departed',
+    '•',
+    '37 Pcs 780.00 kg Consignment departed on flight NZ0080',
+    'HKG•05 Dec 2026•17:58',
+    'Arrived at Destination',
+    '•',
+    '37 Pcs 780.00 kg Consignment arrived on flight NZ0024 at YVR',
+    'YVR•07 Dec 2026•10:05',
+    'Departed',
+    '•',
+    '37 Pcs 780.00 kg Consignment departed on flight NZ0024',
+    'AKL•06 Dec 2026•22:14',
+  ];
+  const { parse } = await loadAdapter('../../src/page/airlines/086-airnz.js', '086');
+  const [record] = parse({ lines }, NOW);
+  assert.equal(record.destination, 'YVR');
+  assert.equal(record.arrival_time, '2026-12-07 10:05');
+  assert.equal(record.arrival_kind, '实际');
+  assert.equal(record.status, '已落地');
+});
+
+test('新西兰 086：segments 分组时状态取目的港最新事件（不跨时区比大小）', async () => {
+  // AKL 段最后事件是 22:14 起飞，YVR 段是 13:57 落地：按字符串比会把状态算成「已起飞」。
+  const { parse } = await loadAdapter('../../src/page/airlines/086-airnz.js', '086');
+  const segments = [
+    {
+      label: 'HKG-AKL',
+      lines: [
+        'Arrived at Destination',
+        '•',
+        '37 Pcs 780.00 kg Consignment arrived on flight NZ0080 at AKL',
+        'AKL•06 Dec 2026•09:34',
+        'Departed',
+        '•',
+        '37 Pcs 780.00 kg Consignment departed on flight NZ0080',
+        'HKG•05 Dec 2026•17:58',
+      ],
+    },
+    {
+      label: 'AKL-YVR',
+      lines: [
+        'Arrived at Destination',
+        '•',
+        '37 Pcs 780.00 kg Consignment arrived on flight NZ0024 at YVR',
+        'YVR•07 Dec 2026•13:57',
+        'Departed',
+        '•',
+        '37 Pcs 780.00 kg Consignment departed on flight NZ0024',
+        'AKL•07 Dec 2026•22:14',
+      ],
+    },
+  ];
+  const [record] = parse({ bookings: BOOKINGS, segments }, NOW);
+  assert.equal(record.arrival_time, '2026-12-07 13:57');
+  assert.equal(record.arrival_kind, '实际');
+  assert.equal(record.destination, 'YVR');
   assert.equal(record.status, '已落地');
 });
 
@@ -100,19 +170,23 @@ test('新西兰 086：没有事件时用 booking 末段计划到达兜底', asyn
 });
 
 test('新西兰 086：只有页面文本时用汇总行 HKG – YVR / 34 pcs 兜底', async () => {
+  // 没有 Booking information 就没有计划到达可兜底：中转站 AKL 的到达不算落地，
+  // 所以这里落地留空（宁可空着，也不给一个错的第一段落地）。
   const { parse } = await loadAdapter('../../src/page/airlines/086-airnz.js', '086');
   const [record] = parse({ lines: LINES_SEG_1 }, NOW);
   assert.equal(record.origin, 'HKG');
+  assert.equal(record.destination, 'YVR');
   assert.equal(record.pieces, 34);
   assert.equal(record.flight_no, null); // 没有 Booking information 表就没有航班号
-  assert.equal(record.arrival_time, '2026-11-14 09:41');
+  assert.equal(record.arrival_time, null);
 });
 
 test('新西兰 086：重复事件去重后不影响口径', async () => {
   const { parse } = await loadAdapter('../../src/page/airlines/086-airnz.js', '086');
   const duplicated = [...LINES_SEG_1, ...LINES_SEG_1];
   const [record] = parse({ bookings: BOOKINGS, lines: duplicated }, NOW);
-  assert.equal(record.arrival_time, '2026-11-14 09:41');
+  assert.equal(record.arrival_time, '2026-11-14 13:30');
+  assert.equal(record.arrival_kind, '计划');
   assert.equal(record.departure_time, '2026-11-13 17:52');
 });
 
