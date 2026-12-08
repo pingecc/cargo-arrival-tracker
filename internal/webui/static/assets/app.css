@@ -420,6 +420,9 @@ button.kpi:hover { border-color: #bfd3fb; background: var(--surface-hover); }
 .awb-cell .awb:hover { background: var(--accent-soft); color: var(--accent); }
 .awb-cell .awb:active { background: #dbeafe; }
 .err-dot { width: 6px; height: 6px; border-radius: 99px; background: var(--danger); flex: none; }
+/* 行内「正在查询」：点刷新后列表里立刻有反馈，不用等 20 秒自动刷新 */
+.awb-cell .checking-dot { display: inline-flex; flex: none; }
+.awb-cell .checking-dot .spinner { width: 11px; height: 11px; border-width: 2px; }
 .arrival { font-size: 12.5px; font-weight: 700; }
 .arrival.actual { color: var(--accent); }
 .arrival.other { color: var(--warn); }
@@ -491,6 +494,15 @@ button.kpi:hover { border-color: #bfd3fb; background: var(--surface-hover); }
 .detail-label { font-size: 11px; color: var(--muted); }
 .detail-value { font-size: 12.5px; color: var(--text); word-break: break-word; }
 .detail-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+/* 「立即刷新」的进度/结果：抽屉里必须看得见（banner 在遮罩下面，用户看不到） */
+.detail-note {
+  display: flex; align-items: center; gap: 8px; margin-top: -6px;
+  padding: 8px 12px; border-radius: 8px; background: var(--inset);
+  font-size: 12px; color: var(--text); word-break: break-word;
+}
+.detail-note.is-error { background: var(--danger-soft); color: var(--danger); }
+.detail-note .spinner { width: 13px; height: 13px; border-width: 2px; flex: none; }
+.detail-note .ico { width: 14px; height: 14px; flex: none; }
 .batch-card {
   display: flex; flex-direction: column; gap: 3px; padding: 10px 12px;
   border: 1px solid var(--line); border-radius: 10px; background: var(--inset);

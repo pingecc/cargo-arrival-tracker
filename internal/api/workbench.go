@@ -246,10 +246,12 @@ func (s *Server) handleWorkbenchRefreshOne(writer http.ResponseWriter, request *
 		return
 	}
 	canonical := awb.Canonicalize(request.PathValue("awb"))
-	queued, skipped := service.Refresh([]string{canonical})
+	queued, skipped, reasons := service.RefreshWithReasons([]string{canonical})
+	// reasons 让界面能直接回答「为什么点了刷新没反应」。
 	writeJSON(writer, http.StatusAccepted, map[string]any{
 		"queued":  queued,
 		"skipped": skipped,
+		"reasons": reasons,
 	})
 }
 

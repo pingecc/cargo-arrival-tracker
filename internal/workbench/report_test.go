@@ -2,6 +2,7 @@ package workbench
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -86,18 +87,7 @@ func TestSkipPrefixesKeepBackendHandsOff(t *testing.T) {
 		t.Fatalf("新增失败：%v", err)
 	}
 	// Add 会把新增的票立刻入队，先等 worker 跑完，避免 inflight 占用导致 Refresh 排队失败。
-	deadline := time.Now().Add(3 * time.Second)
-	for {
-		pending := false
-		service.inflight.Range(func(_, _ any) bool { pending = true; return false })
-		if !pending {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("等待 worker 清空 inflight 超时")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	waitForInflightIdle(t, service)
 	queued, skipped := service.Refresh([]string{"888-12345678", "180-65710223"})
 	if queued != 1 {
 		t.Fatalf("排队数 = %d，期望只有非跳过前缀的 1 条", queued)
@@ -110,5 +100,61 @@ func TestSkipPrefixesKeepBackendHandsOff(t *testing.T) {
 	}
 	if service.usesBrowserAgent("180-65710223") {
 		t.Fatal("180 不应判定为插件接管")
+	}
+}
+
+// 2026-12-08 用户反馈：点「立即刷新」页面啥反应都没有。被跳过时界面必须能
+// 说清原因（不在跟踪列表 / 交给插件 / 已经有一次在跑），不能只回一个空响应。
+func TestRefreshWithReasonsExplainsSkips(t *testing.T) {
+	service := newReportTestServiceWith(t, []string{"888"}, true)
+	if _, err := service.Add([]string{"888-12345678", "180-65710223"}, "", "test", 5); err != nil {
+		t.Fatalf("新增失败：%v", err)
+	}
+	waitForInflightIdle(t, service)
+
+	queued, skipped, reasons := service.RefreshWithReasons([]string{
+		"888-12345678", // 交给插件
+		"180-65710223", // 正常排队
+		"777-12345678", // 不在跟踪列表
+	})
+	if queued != 1 {
+		t.Fatalf("排队数 = %d，期望 1", queued)
+	}
+	if len(skipped) != 2 {
+		t.Fatalf("跳过列表 = %v，期望 2 条", skipped)
+	}
+	if reasons["888-12345678"] == "" || !strings.Contains(reasons["888-12345678"], "插件") {
+		t.Errorf("888 的跳过原因 = %q，期望说明交给插件", reasons["888-12345678"])
+	}
+	if reasons["777-12345678"] == "" || !strings.Contains(reasons["777-12345678"], "不在跟踪列表") {
+		t.Errorf("777 的跳过原因 = %q，期望说明不在跟踪列表", reasons["777-12345678"])
+	}
+	if _, exists := reasons["180-65710223"]; exists {
+		t.Errorf("已排队的票不该有跳过原因：%q", reasons["180-65710223"])
+	}
+
+	// 同一张单马上再点一次：还在队里，原因要说「已经有一次在跑」。
+	service.inflight.Store("180-65710223", struct{}{})
+	defer service.inflight.Delete("180-65710223")
+	if queued, _, again := service.RefreshWithReasons([]string{"180-65710223"}); queued != 0 ||
+		!strings.Contains(again["180-65710223"], "已经有一次查询在跑") {
+		t.Errorf("重复刷新：queued=%d reasons=%v，期望说明已在查询中", queued, again)
+	}
+}
+
+// waitForInflightIdle 等 worker 把入队时排上的查询跑完。
+func waitForInflightIdle(t *testing.T, service *Service) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		pending := false
+		service.inflight.Range(func(_, _ any) bool { pending = true; return false })
+		if !pending {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("等待 worker 清空 inflight 超时")
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }

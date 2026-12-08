@@ -106,10 +106,15 @@ export function listCellsHtml(item) {
   const resultCell = failed ? tag('异常', 'red') : tag('正常', 'green')
   const hint = flight.hint || text(item.awb_hint, '')
   const awbTitle = `点击复制提单号 ${item.awb}${hint ? ` · ${hint}` : ''}`
+  // 正在查询（手动刷新/定时任务）：行内给个转圈，不然点了刷新列表看不出任何变化。
+  const checkingDot = item.checking
+    ? '<span class="checking-dot" title="正在查询航司"><span class="spinner" role="status" aria-label="正在查询航司"></span></span>'
+    : ''
 
   return `<td><span class="awb-cell"><span class="awb" data-action="copy-awb" data-awb="${esc(item.awb)}"
       title="${esc(awbTitle)}" role="button" tabindex="-1">${esc(item.awb)}</span>
-    ${failed ? '<span class="err-dot" title="最近一次查询失败"></span>' : ''}</span></td>
+    ${failed ? '<span class="err-dot" title="最近一次查询失败"></span>' : ''}
+    ${checkingDot}</span></td>
   <td title="${esc(text(item.airline_name, ''))}">${esc(text(item.airline_name, '—'))}</td>
   <td>${flightCell}</td>
   <td>${originCell}</td>

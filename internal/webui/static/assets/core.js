@@ -81,6 +81,11 @@ export const state = {
   detailImageLoading: false,
   detailSeq: 0,
   shotBusy: false,
+  /** 「立即刷新」的进度：note 只属于 refreshAwb 这一票，轮询期间 refreshPolling=true。 */
+  refreshAwb: '',
+  refreshPolling: false,
+  refreshNote: '',
+  refreshError: false,
 
   showAdd: false,
   addText: '',

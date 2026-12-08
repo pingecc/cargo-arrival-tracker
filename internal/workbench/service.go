@@ -351,8 +351,18 @@ func (s *Service) usesBrowserAgent(awbNumber string) bool {
 
 // Refresh 立即刷新指定提单。
 func (s *Service) Refresh(awbs []string) (int, []string) {
+	queued, skipped, _ := s.RefreshWithReasons(awbs)
+	return queued, skipped
+}
+
+// RefreshWithReasons 与 Refresh 相同，另外为每个被跳过的提单给出原因。
+//
+// 界面要能回答「点了刷新为什么没反应」：不在跟踪列表、前缀交给浏览器插件、
+// 已经有一次查询在跑，这三种跳过看起来都像「没反应」，原因必须说清楚。
+func (s *Service) RefreshWithReasons(awbs []string) (int, []string, map[string]string) {
 	queued := 0
 	skipped := make([]string, 0)
+	reasons := make(map[string]string)
 	seen := map[string]bool{}
 	for _, raw := range awbs {
 		canonical := awb.Canonicalize(raw)
@@ -361,22 +371,34 @@ func (s *Service) Refresh(awbs []string) (int, []string) {
 		}
 		seen[canonical] = true
 		shipment, err := s.store.GetShipment(canonical)
-		if err != nil || shipment == nil {
+		if err != nil {
 			skipped = append(skipped, canonical)
+			reasons[canonical] = "读取提单失败，请稍后重试"
+			continue
+		}
+		if shipment == nil {
+			skipped = append(skipped, canonical)
+			reasons[canonical] = "这张单不在跟踪列表里"
 			continue
 		}
 		if s.usesBrowserAgent(canonical) {
 			// 交给插件的票，后端不查（否则只会得到一个失败）
 			skipped = append(skipped, canonical)
+			reasons[canonical] = "该前缀交给浏览器插件查询，后端不查（请在插件里点「插件查询」）"
 			continue
 		}
 		if s.enqueue(canonical) {
 			queued++
+			continue
+		}
+		skipped = append(skipped, canonical)
+		if _, loaded := s.inflight.Load(canonical); loaded {
+			reasons[canonical] = "已经有一次查询在跑，请等这次查完"
 		} else {
-			skipped = append(skipped, canonical)
+			reasons[canonical] = "后端跟踪已停止或队列已满，请稍后再试"
 		}
 	}
-	return queued, skipped
+	return queued, skipped, reasons
 }
 
 // RefreshAll 立即刷新全部启用提单。

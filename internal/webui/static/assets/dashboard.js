@@ -711,6 +711,27 @@ function screenshotBlockHtml(shipment) {
   </div>`
 }
 
+// 「立即刷新」是否还在跑：本地轮询中，或后端 inflight（定时任务/别人正在查同一票）。
+function shipmentChecking(shipment) {
+  if (!shipment) return false
+  if (state.refreshAwb === shipment.awb && state.refreshPolling) return true
+  return Boolean(shipment.checking)
+}
+
+// 抽屉里的刷新进度/结果提示。
+// 以前点「立即刷新」只 setBanner，而 banner 在抽屉遮罩下面，等于什么反馈都没有。
+function refreshNoteHtml(shipment) {
+  const checking = shipmentChecking(shipment)
+  const mine = state.refreshAwb === shipment.awb && Boolean(state.refreshNote)
+  const note = mine ? state.refreshNote : (checking ? '正在查询航司…通常十几秒，最长约 2 分钟' : '')
+  if (!note) return ''
+  const failed = mine && state.refreshError
+  const mark = checking
+    ? '<span class="spinner" aria-hidden="true"></span>'
+    : icon(failed ? 'alert' : 'check')
+  return `<div class="detail-note${failed ? ' is-error' : ''}">${mark}<span>${esc(note)}</span></div>`
+}
+
 function detailBodyHtml() {
   if (!state.detail) {
     if (state.detailLoading) {
@@ -724,11 +745,15 @@ function detailBodyHtml() {
   }
   const shipment = state.detail
   const source = text(shipment.source_url, '')
+  const checking = shipmentChecking(shipment)
   const children = [
     detailHeroHtml(shipment),
     detailGridHtml(shipment),
     `<div class="detail-actions">
-      <button type="button" class="btn btn-primary" data-action="detail-refresh">${icon('refresh')}立即刷新</button>
+      <button type="button" class="btn btn-primary" data-action="detail-refresh"
+        ${checking ? 'disabled' : ''}>${checking
+          ? '<span class="spinner" aria-hidden="true"></span>查询中…'
+          : `${icon('refresh')}立即刷新`}</button>
       <button type="button" class="btn btn-secondary" data-action="detail-shot"
         ${state.shotBusy ? 'disabled' : ''}>${icon('camera')}${state.shotBusy ? '截图中…' : '截图'}</button>
       <button type="button" class="btn btn-secondary" data-action="detail-notify"
@@ -740,6 +765,7 @@ function detailBodyHtml() {
       <button type="button" class="btn btn-ghost" data-action="detail-toggle">${shipment.enabled ? '暂停' : '恢复'}</button>
       <button type="button" class="btn btn-ghost" data-action="detail-delete">删除</button>
     </div>`,
+    refreshNoteHtml(shipment),
   ]
   if (source) {
     children.push(`<button type="button" class="btn btn-ghost" data-action="detail-source">${icon('external')}打开航司来源</button>`)
@@ -793,6 +819,12 @@ export function openDetail(awb) {
   state.detailError = ''
   state.shotBusy = false
   state.notifyBusy = false
+  // 换一票就清掉上一票的刷新提示（查询还在后台跑时不要动，回来还要接着显示）。
+  if (!state.refreshPolling) {
+    state.refreshAwb = ''
+    state.refreshNote = ''
+    state.refreshError = false
+  }
   revokeDetailImage()
   state.detailImageError = ''
   state.detailImageLoading = false
@@ -869,6 +901,12 @@ export function closeDetail() {
   state.detailLoading = false
   state.detailError = ''
   state.shotBusy = false
+  // 查询还在后台跑时保留提示，下次打开同一票还能看到结果。
+  if (!state.refreshPolling) {
+    state.refreshAwb = ''
+    state.refreshNote = ''
+    state.refreshError = false
+  }
   revokeDetailImage()
   state.detailImageError = ''
   state.detailImageLoading = false
@@ -1009,14 +1047,164 @@ function showRowMenu(item, x, y) {
   ], x, y)
 }
 
-async function refreshShipment(awb) {
-  try {
-    await api.refreshShipment(awb)
-    setBanner('已加入刷新队列，稍后自动更新', false)
-    if (state.selected === awb) loadDetail(awb, { reset: false })
-  } catch (error) {
-    setBanner(`刷新失败：${error.message}`, true)
+/* ------------------------------------------------------------ 立即刷新 */
+
+const REFRESH_POLL_INTERVAL = 2000
+// 一次航司查询最长盯 2 分钟（WAF 重试、批次多会慢）；超过就交给后台轮询继续。
+const REFRESH_POLL_TIMEOUT = 150000
+let refreshToken = 0
+
+/** 一票的可比对快照：最后查询/批次/错误任何变化都说明这次查询写库了。 */
+function shipmentSnapshot(shipment) {
+  if (!shipment) return null
+  return {
+    checkedAt: text(shipment.last_checked_at, ''),
+    error: text(shipment.last_error, ''),
+    batches: (shipment.batches || []).map((batch) => [
+      text(batch.fetched_at, ''),
+      text(batch.arrival_time, ''),
+      text(batch.arrival_kind, ''),
+      text(batch.status, ''),
+      batch.ok === false ? '0' : '1',
+      text(batch.error, ''),
+    ].join('|')).join(';'),
   }
+}
+
+function snapshotChanged(before, after) {
+  if (!before || !after) return false
+  return before.checkedAt !== after.checkedAt
+    || before.error !== after.error
+    || before.batches !== after.batches
+}
+
+/** 被跳过时把原因说清楚：不在跟踪列表 / 交给浏览器插件 / 已经有一次在跑。 */
+function refreshSkipReason(awbNumber, result) {
+  const reasons = (result && result.reasons) || {}
+  if (reasons[awbNumber]) return reasons[awbNumber]
+  const skipped = result && Array.isArray(result.skipped) ? result.skipped : []
+  if (skipped.includes(awbNumber)) return '后端没有受理这次刷新，请稍后再试'
+  return '后端没有受理这次刷新'
+}
+
+/** 「实际落地 2026-12-07 13:57 · 已落地」；没有落地时间就返回空串。 */
+function arrivalSummary(shipment) {
+  const time = text(shipment.arrival_time, '')
+  if (!time) return ''
+  const arrivalKind = text(shipment.arrival_kind, '')
+  const status = text(shipment.status, '')
+  const head = arrivalKind === '实际'
+    ? `实际落地 ${time}`
+    : arrivalKind
+      ? `${arrivalKind}落地 ${time}`
+      : `落地 ${time}`
+  return status ? `${head} · ${status}` : head
+}
+
+function setRefreshNote(awbNumber, note, isError = false) {
+  state.refreshAwb = awbNumber
+  state.refreshNote = note
+  state.refreshError = isError
+  if (state.selected === awbNumber) renderDrawer()
+}
+
+async function refreshShipment(awbNumber) {
+  if (!awbNumber) return
+  if (state.refreshPolling) {
+    toast({
+      type: 'info',
+      title: '正在查询',
+      desc: `${state.refreshAwb} 还没查完，结果出来会自动更新`,
+      duration: 2400,
+    })
+    return
+  }
+  const token = ++refreshToken
+  let before = state.detail && state.detail.awb === awbNumber ? shipmentSnapshot(state.detail) : null
+  state.refreshAwb = awbNumber
+  state.refreshPolling = true
+  state.refreshError = false
+  state.refreshNote = '正在提交刷新…'
+  if (state.selected === awbNumber) renderDrawer()
+  try {
+    // 抽屉没开（列表右键刷新）时先取一次快照，后面才能判断「真的查到新结果了」。
+    if (!before) {
+      try {
+        before = shipmentSnapshot(await api.getShipment(awbNumber))
+      } catch (error) {
+        before = null
+      }
+      if (token !== refreshToken) return
+    }
+    const result = await api.refreshShipment(awbNumber)
+    if (token !== refreshToken) return
+    const queued = Number(result && result.queued) || 0
+    if (!queued) {
+      state.refreshPolling = false
+      const reason = refreshSkipReason(awbNumber, result)
+      setRefreshNote(awbNumber, `没有发起查询：${reason}`, true)
+      toast({ type: 'error', title: '没有发起查询', desc: reason, duration: 6000 })
+      return
+    }
+    state.refreshNote = '已提交，正在查询航司…通常十几秒，最长约 2 分钟'
+    if (state.selected === awbNumber) renderDrawer()
+    toast({ type: 'info', title: '已提交刷新', desc: `${awbNumber} 正在查询航司`, duration: 2400 })
+    // 立刻刷一次列表：行内会出现「正在查询」转圈，点完马上有反馈。
+    await load({ silent: true })
+    if (token !== refreshToken) return
+    await pollRefresh(awbNumber, before, token)
+  } catch (error) {
+    if (token !== refreshToken) return
+    state.refreshPolling = false
+    setRefreshNote(awbNumber, `提交刷新失败：${error.message}`, true)
+    toast({ type: 'error', title: '刷新失败', desc: error.message, duration: 5000 })
+  }
+}
+
+/** 盯到后端查完（inflight 结束且数据写库），把新落地推到抽屉和列表。 */
+async function pollRefresh(awbNumber, before, token) {
+  const deadline = Date.now() + REFRESH_POLL_TIMEOUT
+  let sawChecking = false
+  while (Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, REFRESH_POLL_INTERVAL))
+    if (token !== refreshToken) return
+    let shipment = null
+    try {
+      shipment = await api.getShipment(awbNumber)
+    } catch (error) {
+      continue // 网络抖动：下一轮再问
+    }
+    if (token !== refreshToken) return
+    if (shipment.checking) {
+      sawChecking = true
+      continue
+    }
+    if (!sawChecking && !snapshotChanged(before, shipmentSnapshot(shipment))) continue
+    state.refreshPolling = false
+    // ApplySuccess/RecordFailure 都会重写 last_error：非空就是这次查失败了。
+    const failure = text(shipment.last_error, '')
+    const arrival = arrivalSummary(shipment)
+    if (state.selected === awbNumber) state.detail = shipment
+    if (failure) {
+      setRefreshNote(awbNumber, `查询失败：${failure}`, true)
+      toast({ type: 'error', title: '刷新失败', desc: failure, duration: 6000 })
+    } else {
+      setRefreshNote(awbNumber, arrival ? `已更新：${arrival}` : '已更新，航司还没给落地时间')
+      toast({
+        type: 'success',
+        title: '刷新完成',
+        desc: arrival ? `${awbNumber} ${arrival}` : `${awbNumber} 已更新，暂无落地时间`,
+        duration: 3600,
+      })
+    }
+    load({ silent: true })
+    return
+  }
+  // 超时：查询可能还在跑（WAF 重试），交回后台轮询，界面每 20 秒自动刷。
+  state.refreshPolling = false
+  setRefreshNote(awbNumber, '查询还没回结果，已转后台继续查，稍后会自动更新')
+  toast({ type: 'info', title: '查询还在进行', desc: '后台会继续查，结果出来会自动更新', duration: 5000 })
+  load({ silent: true })
 }
 
 async function runScreenshot(awb) {
@@ -1100,16 +1288,27 @@ async function deleteShipment(awb) {
 
 async function refreshAll() {
   try {
-    await api.refreshAll()
-    toast({
-      type: 'success',
-      title: '已加入刷新队列',
-      desc: '所有启用提单都会尽快查询一次',
-      duration: 2500,
-    })
-    await load()
+    const result = await api.refreshAll()
+    const queuedCount = Number(result && result.queued) || 0
+    if (queuedCount > 0) {
+      toast({
+        type: 'success',
+        title: `已排队 ${queuedCount} 条`,
+        desc: '启用中的提单会尽快各查一次',
+        duration: 2600,
+      })
+    } else {
+      toast({
+        type: 'info',
+        title: '没有可刷新的提单',
+        desc: '提单都已暂停、已在队列里，或前缀交给浏览器插件查询',
+        duration: 3600,
+      })
+    }
+    await load({ silent: true })
   } catch (error) {
     setBanner(`刷新全部失败：${error.message}`, true)
+    toast({ type: 'error', title: '刷新全部失败', desc: error.message, duration: 5000 })
   }
 }
 
