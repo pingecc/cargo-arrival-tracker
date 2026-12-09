@@ -19,6 +19,7 @@ var TrackingColumns = []Column{
 	{"status", "航班状态", 14},
 	{"batch", "分批", 12},
 	{"pieces", "件数", 8},
+	{"departure_time", "起飞时间", 17},
 	{"arrival_time", "最新落地", 17},
 	{"arrival_kind", "落地类型", 10},
 	{"actual_arrival", "实际落地", 17},
@@ -45,8 +46,10 @@ type TrackingRow struct {
 	Batch       string
 	Pieces      int
 	PiecesSet   bool
-	ArrivalTime string
-	ArrivalKind string
+	// DepartureTime 首程离港时间（分批票取第一批），与页面「起飞时间」列同口径。
+	DepartureTime string
+	ArrivalTime   string
+	ArrivalKind   string
 	// 三种口径分开给：实际落地未出时，预计落地能直接在表里看到。
 	ActualArrival    string
 	EstimatedArrival string
@@ -386,6 +389,7 @@ func trackingValues(row TrackingRow) map[string]string {
 		"status":            row.Status,
 		"batch":             row.Batch,
 		"pieces":            strconv.Itoa(row.Pieces),
+		"departure_time":    row.DepartureTime,
 		"arrival_time":      row.ArrivalTime,
 		"arrival_kind":      row.ArrivalKind,
 		"actual_arrival":    row.ActualArrival,
@@ -462,6 +466,7 @@ func writeTrackingSummary(workbook *excelize.File, meta TrackingMeta) error {
 	}
 	notes = append(notes,
 		summaryNote{"异常", strconv.Itoa(meta.Error)},
+		summaryNote{"起飞时间", "取首程离港节点（货物离开始发地）的时间；分批票取第一批，页面悬停提单号可看各批明细。"},
 		summaryNote{"落地时间", "取航司轨迹页面中最后一个航段的目的站到达时间；页面显示为当地时间。"},
 		summaryNote{"数据来源", "结果来自各航司公开追踪页面，仅供关务参考，请以航司官方数据为准。"},
 	)

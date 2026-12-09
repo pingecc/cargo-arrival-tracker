@@ -1,6 +1,7 @@
 package adapters
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -325,6 +326,183 @@ func TestCSAIRSplitShipmentBatches(t *testing.T) {
 	}
 	if total := recordInt(first, "pieces") + recordInt(second, "pieces"); total != 81 {
 		t.Errorf("两批件数合计 = %d，期望 81", total)
+	}
+}
+
+// 784-69701612 用户反馈：Goods Status 里「Flight has arrived」对应的才是落地。
+// 目的站更早的「Air Waybill has been received」（单据接收）可能早于飞机落地，
+// 不能当成落地时间；每批都要取自己那趟航班的到达节点。
+const csairDestinationPaperworkFirstHTML = `
+<html><body>
+<table id="ctl00_ContentPlaceHolder1_gvCargoState">
+  <tr><th>Local Time</th><th>City</th><th>FlightNo</th><th>Goods Status</th><th>Piece</th><th>Weight</th></tr>
+  <tr><td>2026-12-01 01:20:00</td><td>PUDONG</td><td>CZ487</td><td>Cargo has been loaded.</td><td>75</td><td>1298</td></tr>
+  <tr><td>2026-12-01 01:20:00</td><td>PUDONG</td><td>CZ487</td><td>Flight has taken off.</td><td></td><td></td></tr>
+  <tr><td>2026-12-01 07:28:00</td><td>PUDONG</td><td></td><td>Cargo has been received.</td><td>81</td><td>1524</td></tr>
+  <tr><td>2026-12-01 09:00:00</td><td>TORONTO PE</td><td></td><td>Air Waybill has been received.</td><td></td><td></td></tr>
+  <tr><td>2026-12-01 12:45:00</td><td>TORONTO PE</td><td>CZ487</td><td>Flight has arrived.</td><td></td><td></td></tr>
+  <tr><td>2026-12-01 13:30:00</td><td>TORONTO PE</td><td></td><td>Cargo has been received.</td><td>75</td><td>1298</td></tr>
+  <tr><td>2026-12-03 15:43:00</td><td>PUDONG</td><td>CZ485</td><td>Flight has taken off.</td><td></td><td></td></tr>
+  <tr><td>2026-12-03 15:53:00</td><td>PUDONG</td><td>CZ485</td><td>Cargo has been loaded.</td><td>6</td><td>226</td></tr>
+  <tr><td>2026-12-03 17:39:00</td><td>TORONTO PE</td><td>CZ485</td><td>Flight has arrived.</td><td></td><td></td></tr>
+  <tr><td>2026-12-03 18:38:00</td><td>TORONTO PE</td><td></td><td>Cargo has been received.</td><td>6</td><td>226</td></tr>
+</table>
+</body></html>
+`
+
+// TestCSAIRArrivalPrefersFlightHasArrived 落地取「Flight has arrived」，
+// 不能被目的站更早的单据接收（09:00）抢走。
+func TestCSAIRArrivalPrefersFlightHasArrived(t *testing.T) {
+	records := csairSplitRecords(parseCSAIRMilestones(csairDestinationPaperworkFirstHTML))
+	if len(records) != 2 {
+		t.Fatalf("应拆成 2 批，实际 %d", len(records))
+	}
+	first, second := records[0], records[1]
+	if got := recordString(first, "arrival_time"); got != "2026-12-01 12:45" {
+		t.Errorf("第 1 批落地 = %q，期望 Flight has arrived 的 2026-12-01 12:45", got)
+	}
+	if got := recordString(first, "arrival_kind"); got != "实际" {
+		t.Errorf("第 1 批落地类型 = %q", got)
+	}
+	if got := recordString(first, "destination"); got != "TORONTO PE" {
+		t.Errorf("第 1 批目的站 = %q", got)
+	}
+	if got := recordString(second, "arrival_time"); got != "2026-12-03 17:39" {
+		t.Errorf("第 2 批落地 = %q，期望 Flight has arrived 的 2026-12-03 17:39", got)
+	}
+	if got := recordInt(first, "pieces"); got != 75 {
+		t.Errorf("第 1 批件数 = %d", got)
+	}
+	if got := recordInt(second, "pieces"); got != 6 {
+		t.Errorf("第 2 批件数 = %d", got)
+	}
+}
+
+// 整票只有一批时，落地同样只认「Flight has arrived」，
+// 目的站更早的「Air Waybill has been received」不参与。
+func TestCSAIRSingleArrivalPrefersFlightHasArrived(t *testing.T) {
+	page := `<table>
+	  <tr><td>2026-12-01 01:20</td><td>PUDONG</td><td>CZ487</td><td>Flight has taken off.</td><td>45</td><td>850</td></tr>
+	  <tr><td>2026-12-01 09:00</td><td>TORONTO PE</td><td></td><td>Air Waybill has been received.</td><td>45</td><td>850</td></tr>
+	  <tr><td>2026-12-01 12:45</td><td>TORONTO PE</td><td>CZ487</td><td>Flight has arrived.</td><td>45</td><td>850</td></tr>
+	  <tr><td>2026-12-01 13:30</td><td>TORONTO PE</td><td></td><td>Cargo has been received.</td><td>45</td><td>850</td></tr>
+	</table>`
+	milestones := parseCSAIRMilestones(page)
+	if records := csairSplitRecords(milestones); len(records) != 0 {
+		t.Fatalf("单批运单不应拆批，实际 %d 行", len(records))
+	}
+	record := milestoneRecord(milestones, commonStatusOf)
+	if got := recordString(record, "arrival_time"); got != "2026-12-01 12:45" {
+		t.Errorf("落地 = %q，期望 Flight has arrived 的 2026-12-01 12:45", got)
+	}
+	if got := recordString(record, "arrival_kind"); got != "实际" {
+		t.Errorf("落地类型 = %q", got)
+	}
+}
+
+// 到达节点没有件数、按件数分组时被分到别的批：仍要按航班号在全票里回查，
+// 不能因为它在别的批里就把同批的「Cargo has been received」当落地。
+func TestCSAIRArrivalPointRecoversCrossBatchArrival(t *testing.T) {
+	arrived := milestone{
+		Time: "2026-12-01 12:45", Station: "TORONTO PE", Flight: "CZ487", Event: "Flight has arrived.",
+	}
+	group := []milestone{
+		{Time: "2026-12-01 01:20", Station: "PUDONG", Flight: "CZ487", Event: "Flight has taken off."},
+		{Time: "2026-12-01 13:30", Station: "TORONTO PE", Event: "Cargo has been received."},
+	}
+	all := append(append([]milestone{}, group...), arrived)
+	if got, _ := csairArrivalPoint(group, all, "TORONTO PE"); got != "2026-12-01 12:45" {
+		t.Errorf("落地 = %q，期望按航班号回查到 2026-12-01 12:45", got)
+	}
+	// 全票里也没有该批航班的到达节点时，才退回目的站第一条事件（保持旧兜底）。
+	if got, _ := csairArrivalPoint(group, group, "TORONTO PE"); got != "2026-12-01 13:30" {
+		t.Errorf("兜底落地 = %q，期望 2026-12-01 13:30", got)
+	}
+}
+
+// 784-69701575 用户反馈（截图）：整票 45 件在始发站收货，第一批 CZ329 只装了
+// 31 件（12-09 01:00 起飞 / 02:22 装载），剩 14 件还没飞。旧的「件数=其它批次之和」
+// 合计判定不成立（45 ≠ 31），收货总数行被误当成件数 45 的一批。
+// 正确结果：1/2 = 31 件（还没落地），2/2 = 14 件待运。
+const csairReceiptTotalPendingHTML = `
+<html><body>
+<table id="ctl00_ContentPlaceHolder1_gvCargoState">
+  <tr><th>Local Time</th><th>City</th><th>FlightNo</th><th>Goods Status</th><th>Piece</th><th>Weight</th></tr>
+  <tr><td>2026-12-08 13:49:30</td><td>GUANGZHOU</td><td></td><td>Air Waybill has been received.</td><td></td><td></td></tr>
+  <tr><td>2026-12-08 13:49:30</td><td>GUANGZHOU</td><td></td><td>Cargo has been received.</td><td>45</td><td>888</td></tr>
+  <tr><td>2026-12-09 01:00:00</td><td>GUANGZHOU</td><td>CZ329</td><td>Flight has taken off.</td><td></td><td></td></tr>
+  <tr><td>2026-12-09 02:22:06</td><td>GUANGZHOU</td><td>CZ329</td><td>Cargo has been loaded.</td><td>31</td><td>648</td></tr>
+</table>
+</body></html>
+`
+
+// TestCSAIRReceiptTotalIsNotABatch 收货总数行不算一批：第一批取装载的 31 件，
+// 剩余 14 件补一条待运记录；第一批还没起飞到目的站，落地时间必须为空。
+func TestCSAIRReceiptTotalIsNotABatch(t *testing.T) {
+	records := csairSplitRecords(parseCSAIRMilestones(csairReceiptTotalPendingHTML))
+	if len(records) != 2 {
+		t.Fatalf("应拆成 2 批，实际 %d：%+v", len(records), records)
+	}
+	first, second := records[0], records[1]
+	if got := recordInt(first, "pieces"); got != 31 {
+		t.Errorf("第 1 批件数 = %d，期望装载的 31（不能取收货总数 45）", got)
+	}
+	if got := recordString(first, "flight_no"); got != "CZ329" {
+		t.Errorf("第 1 批航班 = %q", got)
+	}
+	if got := recordString(first, "departure_time"); got != "2026-12-09 01:00" {
+		t.Errorf("第 1 批起飞 = %q，期望 Flight has taken off 的 2026-12-09 01:00", got)
+	}
+	if got := recordString(first, "arrival_time"); got != "" {
+		t.Errorf("第 1 批还没到目的站，落地应为空，实际 %q", got)
+	}
+	if got := recordString(first, "arrival_kind"); got != "" {
+		t.Errorf("第 1 批落地类型应为空，实际 %q", got)
+	}
+	if got := recordString(second, "batch_label"); got != "2/2" {
+		t.Errorf("第 2 批批次号 = %q", got)
+	}
+	if got := recordInt(second, "pieces"); got != 14 {
+		t.Errorf("第 2 批件数 = %d，期望剩余的 14", got)
+	}
+	if got := recordString(second, "status"); got != "运输中" {
+		t.Errorf("第 2 批状态 = %q，期望 运输中", got)
+	}
+	if total := recordInt(first, "pieces") + recordInt(second, "pieces"); total != 45 {
+		t.Errorf("两批件数合计 = %d，期望 45", total)
+	}
+}
+
+// 组合表（Status Of Combine）的 Cargo Assembly 行也被解析出来时（件数 14 也在
+// 里程碑里），合计判定照常生效，不能再叠加一条待运批次。
+func TestCSAIRReceiptTotalWithCombineRows(t *testing.T) {
+	page := strings.Replace(csairReceiptTotalPendingHTML,
+		"</table>", `  <tr><td>2026-12-08 14:09:29</td><td>GUANGZHOU</td><td></td><td>Cargo Assembly. (ZCO2)</td><td>14</td><td>240</td></tr>
+  <tr><td>2026-12-08 22:32:14</td><td>GUANGZHOU</td><td></td><td>Cargo Assembly. (FLA20879CZ)</td><td>31</td><td>648</td></tr>
+</table>`, 1)
+	records := csairSplitRecords(parseCSAIRMilestones(page))
+	if len(records) != 2 {
+		t.Fatalf("应拆成 2 批，实际 %d", len(records))
+	}
+	if got := recordInt(records[0], "pieces"); got != 31 {
+		t.Errorf("第 1 批件数 = %d，期望 31", got)
+	}
+	if got := recordInt(records[1], "pieces"); got != 14 {
+		t.Errorf("第 2 批件数 = %d，期望 14", got)
+	}
+	if got := recordString(records[1], "batch_label"); got != "2/2" {
+		t.Errorf("第 2 批批次号 = %q", got)
+	}
+}
+
+// 整票只有收货、还没装运时（只有一种件数）不拆批，保持整票一行。
+func TestCSAIRReceiptOnlyStaysWhole(t *testing.T) {
+	page := `<table>
+	  <tr><td>2026-12-08 13:49:30</td><td>GUANGZHOU</td><td></td><td>Cargo has been received.</td><td>45</td><td>888</td></tr>
+	</table>`
+	milestones := parseCSAIRMilestones(page)
+	if records := csairSplitRecords(milestones); len(records) != 0 {
+		t.Fatalf("未装运的整票不应拆批，实际 %d 行", len(records))
 	}
 }
 

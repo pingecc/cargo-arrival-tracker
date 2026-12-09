@@ -456,12 +456,42 @@ func exportQueryRow(awb string) map[string]any {
 		"awb": awb, "airline_code": "888", "airline_name": "演示航空",
 		"status": "预计到达", "is_split": true, "batch_count": 2, "pieces": 47,
 		"flight_no": "D8123、D8456", "origin": "PVG", "destination": "FRA",
-		"arrival_time": "2026-11-13 14:05", "arrival_kind": "预计",
+		"departure_time": "2026-11-11 18:40",
+		"arrival_time":   "2026-11-13 14:05", "arrival_kind": "预计",
 		"actual_arrival": "2026-11-11 21:25", "estimated_arrival": "2026-11-13 14:05",
 		"planned_arrival": "",
 		"last_checked_at": "2026-11-13 15:00:00",
 		"source_url":      "/demo/track/888/888-12345678", "ok": true,
 	}
+}
+
+// trackingExportValue 按表头名读导出的单元格：加列时不用改一串字母坐标。
+func trackingExportValue(t *testing.T, workbook *excelize.File, label string, row int) string {
+	t.Helper()
+	for index := 1; index <= len(excel.TrackingColumns); index++ {
+		headCell, err := excelize.CoordinatesToCellName(index, 2)
+		if err != nil {
+			t.Fatalf("计算表头单元格失败：%v", err)
+		}
+		value, err := workbook.GetCellValue("跟踪提单", headCell)
+		if err != nil {
+			t.Fatalf("读取表头失败：%v", err)
+		}
+		if value != label {
+			continue
+		}
+		cell, err := excelize.CoordinatesToCellName(index, row)
+		if err != nil {
+			t.Fatalf("计算单元格失败：%v", err)
+		}
+		cellValue, err := workbook.GetCellValue("跟踪提单", cell)
+		if err != nil {
+			t.Fatalf("读取单元格失败：%v", err)
+		}
+		return cellValue
+	}
+	t.Fatalf("导出表头里没有 %q", label)
+	return ""
 }
 
 // TestExportMatchesWorkbenchLayout 实时查询导出与工作台导出必须是同一套 sheet / 列。
@@ -508,24 +538,25 @@ func TestExportMatchesWorkbenchLayout(t *testing.T) {
 		}
 	}
 
-	cells := map[string]string{
-		"B3": "888-12345678",
-		"C3": "演示航空（888）",
-		"D3": "D8123、D8456",
-		"H3": "分批 2 批",
-		"I3": "47",
-		"J3": "2026-11-13 14:05",
-		"K3": "预计",
-		"L3": "2026-11-11 21:25",
-		"M3": "2026-11-13 14:05",
-		"O3": "2026-11-13 15:00:00",
-		"P3": "未加入跟踪",
-		"Q3": "正常",
-		"U3": "/demo/track/888/888-12345678",
+	want := map[string]string{
+		"提单号":  "888-12345678",
+		"航司":   "演示航空（888）",
+		"航班号":  "D8123、D8456",
+		"起飞时间": "2026-11-11 18:40",
+		"最新落地": "2026-11-13 14:05",
+		"落地类型": "预计",
+		"实际落地": "2026-11-11 21:25",
+		"预计落地": "2026-11-13 14:05",
+		"分批":   "分批 2 批",
+		"件数":   "47",
+		"最后查询": "2026-11-13 15:00:00",
+		"跟踪状态": "未加入跟踪",
+		"结果":   "正常",
+		"数据来源": "/demo/track/888/888-12345678",
 	}
-	for cell, want := range cells {
-		if got, _ := workbook.GetCellValue("跟踪提单", cell); got != want {
-			t.Errorf("%s = %q，期望 %q", cell, got, want)
+	for label, expected := range want {
+		if got := trackingExportValue(t, workbook, label, 3); got != expected {
+			t.Errorf("%s = %q，期望 %q", label, got, expected)
 		}
 	}
 }
@@ -547,22 +578,22 @@ func TestExportMarksTrackedAndFailed(t *testing.T) {
 		"filter_label": "实时查询结果",
 	})
 
-	if got, _ := workbook.GetCellValue("跟踪提单", "P3"); got != "在跟" {
+	if got := trackingExportValue(t, workbook, "跟踪状态", 3); got != "在跟" {
 		t.Errorf("已加入跟踪的票 跟踪状态 = %q，期望「在跟」", got)
 	}
-	if got, _ := workbook.GetCellValue("跟踪提单", "R3"); got != "客户 A" {
+	if got := trackingExportValue(t, workbook, "备注", 3); got != "客户 A" {
 		t.Errorf("已加入跟踪的票 备注 = %q，期望「客户 A」", got)
 	}
-	if got, _ := workbook.GetCellValue("跟踪提单", "S3"); got == "" {
+	if got := trackingExportValue(t, workbook, "加入时间", 3); got == "" {
 		t.Error("已加入跟踪的票缺少加入时间")
 	}
-	if got, _ := workbook.GetCellValue("跟踪提单", "P4"); got != "未加入跟踪" {
+	if got := trackingExportValue(t, workbook, "跟踪状态", 4); got != "未加入跟踪" {
 		t.Errorf("未加入跟踪的票 跟踪状态 = %q", got)
 	}
-	if got, _ := workbook.GetCellValue("跟踪提单", "Q4"); got != "异常：未找到该提单的航司规则" {
+	if got := trackingExportValue(t, workbook, "结果", 4); got != "异常：未找到该提单的航司规则" {
 		t.Errorf("失败票 结果 = %q", got)
 	}
-	if got, _ := workbook.GetCellValue("跟踪提单", "Q3"); got != "正常" {
+	if got := trackingExportValue(t, workbook, "结果", 3); got != "正常" {
 		t.Errorf("成功票 结果 = %q", got)
 	}
 }

@@ -102,6 +102,83 @@ test('南航 784：分批时落地口径按节点文案判（预计 / 计划）'
   assert.equal(records[1].pieces, 6);
 });
 
+// 784-69701612 用户反馈：Goods Status 里「Flight has arrived」对应的才是落地。
+// 目的站更早的「Air Waybill has been received」（单据接收）早于飞机落地，不能当落地；
+// 每批都要取自己那趟航班的到达节点。
+const DESTINATION_PAPERWORK_FIRST_ROWS = [
+  ['2026-12-01 01:20', 'PUDONG', 'CZ487', 'Cargo has been loaded.', '75', '1298'],
+  ['2026-12-01 01:20', 'PUDONG', 'CZ487', 'Flight has taken off.', '', ''],
+  ['2026-12-01 07:28', 'PUDONG', '', 'Cargo has been received.', '81', '1524'],
+  ['2026-12-01 09:00', 'TORONTO PE', '', 'Air Waybill has been received.', '', ''],
+  ['2026-12-01 12:45', 'TORONTO PE', 'CZ487', 'Flight has arrived.', '', ''],
+  ['2026-12-01 13:30', 'TORONTO PE', '', 'Cargo has been received.', '75', '1298'],
+  ['2026-12-03 15:43', 'PUDONG', 'CZ485', 'Flight has taken off.', '', ''],
+  ['2026-12-03 15:53', 'PUDONG', 'CZ485', 'Cargo has been loaded.', '6', '226'],
+  ['2026-12-03 17:39', 'TORONTO PE', 'CZ485', 'Flight has arrived.', '', ''],
+  ['2026-12-03 18:38', 'TORONTO PE', '', 'Cargo has been received.', '6', '226'],
+];
+
+test('南航 784：落地取「Flight has arrived」，不被目的站更早的单据接收抢走', () => {
+  const records = adapter.parse(DESTINATION_PAPERWORK_FIRST_ROWS, NOW);
+  assert.equal(records.length, 2);
+  assert.equal(records[0].batch_label, '1/2');
+  assert.equal(records[0].arrival_time, '2026-12-01 12:45');
+  assert.equal(records[0].arrival_kind, '实际');
+  assert.equal(records[0].destination, 'TORONTO PE');
+  assert.equal(records[0].pieces, 75);
+  assert.equal(records[1].batch_label, '2/2');
+  assert.equal(records[1].arrival_time, '2026-12-03 17:39');
+  assert.equal(records[1].arrival_kind, '实际');
+});
+
+test('南航 784：整票落地同样只认「Flight has arrived」', () => {
+  const rows = [
+    ['2026-12-01 01:20', 'PUDONG', 'CZ487', 'Flight has taken off.', '45', '850'],
+    ['2026-12-01 09:00', 'TORONTO PE', '', 'Air Waybill has been received.', '45', '850'],
+    ['2026-12-01 12:45', 'TORONTO PE', 'CZ487', 'Flight has arrived.', '45', '850'],
+    ['2026-12-01 13:30', 'TORONTO PE', '', 'Cargo has been received.', '45', '850'],
+  ];
+  const records = adapter.parse(rows, NOW);
+  assert.equal(records.length, 1);
+  assert.equal(records[0].arrival_time, '2026-12-01 12:45');
+  assert.equal(records[0].arrival_kind, '实际');
+});
+
+// 784-69701575 用户反馈（截图）：整票 45 件在始发站收货，第一批 CZ329 只装了
+// 31 件（12-09 01:00 起飞），剩 14 件还没飞。收货总数行不是一批。
+const RECEIPT_TOTAL_PENDING_ROWS = [
+  ['2026-12-08 13:49:30', 'GUANGZHOU', '', 'Air Waybill has been received.', '', ''],
+  ['2026-12-08 13:49:30', 'GUANGZHOU', '', 'Cargo has been received.', '45', '888'],
+  ['2026-12-09 01:00:00', 'GUANGZHOU', 'CZ329', 'Flight has taken off.', '', ''],
+  ['2026-12-09 02:22:06', 'GUANGZHOU', 'CZ329', 'Cargo has been loaded.', '31', '648'],
+];
+
+test('南航 784：收货总数行不算一批，剩余件数补待运批次', () => {
+  const records = adapter.parse(RECEIPT_TOTAL_PENDING_ROWS, NOW);
+  assert.equal(records.length, 2);
+  assert.equal(records[0].batch_label, '1/2');
+  assert.equal(records[0].pieces, 31, '第一批取装载的 31 件，不能取收货总数 45');
+  assert.equal(records[0].flight_no, 'CZ329');
+  assert.equal(records[0].departure_time, '2026-12-09 01:00');
+  assert.equal(records[0].arrival_time, null, '第一批还没到目的站，落地应为空');
+  assert.equal(records[0].arrival_kind, null);
+  assert.equal(records[1].batch_label, '2/2');
+  assert.equal(records[1].pieces, 14, '第二批是剩余的 14 件');
+  assert.equal(records[1].status, '运输中');
+});
+
+test('南航 784：组合表 Cargo Assembly 行 parsed 时批次仍是 31 + 14', () => {
+  const rows = [
+    ...RECEIPT_TOTAL_PENDING_ROWS,
+    ['2026-12-08 14:09:29', 'GUANGZHOU', '', 'Cargo Assembly. (ZCO2)', '14', '240'],
+    ['2026-12-08 22:32:14', 'GUANGZHOU', '', 'Cargo Assembly. (FLA20879CZ)', '31', '648'],
+  ];
+  const records = adapter.parse(rows, NOW);
+  assert.equal(records.length, 2);
+  assert.equal(records[0].pieces, 31, '有航班的 CZ329 批排第一');
+  assert.equal(records[1].pieces, 14);
+});
+
 test('南航 784：表头 / 空行 / 无记录行不算里程碑', () => {
   const rows = [
     ['Local Time', 'City', 'FlightNo', 'Goods Status', 'Piece', 'Weight'],

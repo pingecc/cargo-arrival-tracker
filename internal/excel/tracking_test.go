@@ -13,7 +13,8 @@ func sampleTrackingRows() []TrackingRow {
 			Seq: 1, AWB: "160-19553936", Airline: "国泰货运 Cathay Cargo（160）",
 			FlightNo: "CX357", Origin: "NKG", Destination: "YVR",
 			Status: "运输中", Batch: "分批 2 批", Pieces: 47, PiecesSet: true,
-			ArrivalTime: "2026-11-13 08:10", ArrivalKind: "预计",
+			DepartureTime: "2026-11-11 18:40",
+			ArrivalTime:   "2026-11-13 08:10", ArrivalKind: "预计",
 			ActualArrival: "2026-11-11 21:25", EstimatedArrival: "2026-11-13 08:10",
 			LastCheckedAt: "2026-11-24 14:00:00", Tracking: "在跟", Result: "正常", OK: true,
 			Note: "客户 A", CreatedAt: "2026-11-20 09:00:00",
@@ -92,6 +93,13 @@ func TestBuildTrackingWorkbookContents(t *testing.T) {
 	}
 	if got := read("件数", 3); got != "47" {
 		t.Errorf("第 3 行件数 = %q", got)
+	}
+	// 起飞时间在落地时间前面，两列都要在（用户反馈过导出里缺起飞时间）。
+	if got := read("起飞时间", 3); got != "2026-11-11 18:40" {
+		t.Errorf("第 3 行起飞时间 = %q", got)
+	}
+	if got := read("起飞时间", 4); got != "" {
+		t.Errorf("第 4 行起飞时间应为空，实际 %q", got)
 	}
 	if got := read("最新落地", 3); got != "2026-11-13 08:10" {
 		t.Errorf("第 3 行最新落地 = %q", got)

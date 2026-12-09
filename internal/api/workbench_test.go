@@ -11,6 +11,8 @@ import (
 	"github.com/xuri/excelize/v2"
 
 	"arrivaltracker/internal/config"
+	"arrivaltracker/internal/excel"
+	"arrivaltracker/internal/workbench"
 )
 
 func workbenchRequest(t *testing.T, env *testEnv, method, path, token string, payload any) (int, []byte) {
@@ -192,6 +194,23 @@ func TestWorkbenchExportAndBulkDelete(t *testing.T) {
 	if len(rows) != 3 {
 		t.Fatalf("导出表行数 = %d（应为标题+表头+1 条数据）：%v", len(rows), rows)
 	}
+	// 用户反馈：导出的表里必须有「起飞时间」这一列（列序在「件数」与「最新落地」之间）。
+	header := rows[1]
+	if len(header) != len(excel.TrackingColumns) {
+		t.Fatalf("表头列数 = %d，期望 %d：%v", len(header), len(excel.TrackingColumns), header)
+	}
+	departureIndex := -1
+	for index, label := range header {
+		if label == "起飞时间" {
+			departureIndex = index
+		}
+	}
+	if departureIndex < 0 {
+		t.Fatalf("导出表头缺少「起飞时间」：%v", header)
+	}
+	if next := header[departureIndex+1]; next != "最新落地" {
+		t.Errorf("「起飞时间」后面应为「最新落地」，实际 %q", next)
+	}
 
 	// 没有命中数据时应给出明确错误，而不是空文件。
 	status, body = workbenchRequest(t, env, http.MethodGet,
@@ -286,5 +305,23 @@ func TestWorkbenchWebhookLifecycle(t *testing.T) {
 		map[string]any{"url": "https://evil.example.com/hook"})
 	if status != http.StatusBadRequest {
 		t.Fatalf("非法 webhook 状态码 = %d：%s", status, body)
+	}
+}
+
+// TestTrackingDeparture 导出的起飞时间取首程离港（分批票取第一批有时间的批次），
+// 与页面「起飞时间」列同口径。
+func TestTrackingDeparture(t *testing.T) {
+	text := func(value string) *string { return &value }
+	batches := []workbench.Batch{
+		{},                        // 老数据没有起飞时间
+		{DepartureTime: text("")}, // 空串跳过
+		{DepartureTime: text("2026-11-17 15:43")},
+		{DepartureTime: text("2026-11-19 08:00")},
+	}
+	if got := trackingDeparture(batches); got != "2026-11-17 15:43" {
+		t.Errorf("起飞时间 = %q，期望第一批有时间的批次", got)
+	}
+	if got := trackingDeparture(nil); got != "" {
+		t.Errorf("没有批次时起飞时间应为空，实际 %q", got)
 	}
 }

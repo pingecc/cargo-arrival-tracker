@@ -13,6 +13,13 @@ import { flightInfo, kind, kindTone, pieces, resultMeta, statusTone, text } from
  * 工作台「跟踪提单」和实时查询「查询结果」共用这一套列：航班号 / 起飞站 / 目的站 /
  * 起飞时间就是实时查询列表原来的那四列，工作台按批次汇总后显示，所以两边看到的是
  * 同一张表的同一批列（工作台多一列勾选）。
+ *
+ * 列宽按真实内容实测（表格是 table-layout:fixed + nowrap + ellipsis，宽度不够会直接
+ * 截断成「2026-12-01 12:…」）：
+ *   - 时间列要放得下 "2026-12-01 12:45"（等宽字体约 138px，含左右各 14px 内边距）；
+ *   - 「最新落地」还要多放一枚口径小标签（预计/计划），再加约 36px；
+ *   - 「类型」是带内边距的标签，两字标签约 77px。
+ * 改宽度时同步核对这两列，别让时间再被截断。
  */
 export const LIST_COLUMNS = [
   { key: 'awb', title: '提单号', width: 142 },
@@ -22,12 +29,12 @@ export const LIST_COLUMNS = [
   { key: 'destination', title: '目的站', width: 68 },
   { key: 'status', title: '状态', width: 108 },
   { key: 'batch', title: '分批', width: 68 },
-  { key: 'pieces', title: '件数', width: 62, numeric: true },
-  { key: 'departure', title: '起飞时间', width: 116 },
-  { key: 'arrival', title: '最新落地', width: 136 },
-  { key: 'kind', title: '类型', width: 62 },
-  { key: 'last_checked', title: '最后查询', width: 126 },
-  { key: 'result', title: '结果', width: 76 },
+  { key: 'pieces', title: '件数', width: 76, numeric: true },
+  { key: 'departure', title: '起飞时间', width: 150 },
+  { key: 'arrival', title: '最新落地', width: 184 },
+  { key: 'kind', title: '类型', width: 80 },
+  { key: 'last_checked', title: '最后查询', width: 148 },
+  { key: 'result', title: '结果', width: 104 },
   { key: 'note', title: '备注', width: 118 },
 ]
 
@@ -92,10 +99,10 @@ export function listCellsHtml(item) {
     ? `<span class="cell-mono" title="${esc(flight.hint || flight.flight_no)}">${esc(flight.flight_no)}</span>`
     : '<span class="faint">—</span>'
   const originCell = flight.origin
-    ? esc(flight.origin)
+    ? `<span title="${esc(flight.origin)}">${esc(flight.origin)}</span>`
     : '<span class="faint">—</span>'
   const destinationCell = flight.destination
-    ? esc(flight.destination)
+    ? `<span title="${esc(flight.destination)}">${esc(flight.destination)}</span>`
     : '<span class="faint">—</span>'
   const departureCell = flight.departure_time
     ? `<span class="cell-mono">${esc(flight.departure_time)}</span>`

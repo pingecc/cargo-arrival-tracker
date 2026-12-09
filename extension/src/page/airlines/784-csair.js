@@ -10,9 +10,13 @@
 // 同一批货的每条事件都带同样的件数/重量，所以「件数」就是分批依据：
 //   - 只有一个件数 → 整票一行（不谎报分批）；
 //   - 件数等于其它批次之和、重量也对得上 → 那是「整票合计行」，并进第一批只当里程碑；
-//   - 两个及以上件数 → 每批一行，批次号 1/2、2/2。
-// 每批起飞取该批「Flight has taken off / Departed」的第一条，落地取该批到达目的站的
-// 第一条事件，落地口径按事件文案判（实际 > 预计 > 计划，见 milestone.go）。
+//   - 两个及以上件数 → 每批一行，批次号 1/2、2/2；
+//   - 收货总数行（整票件数 > 已装运批次件数之和、且都是无航班号的收运事件）不是
+//     一批：并回第一批当里程碑，剩余件数补一条「运输中」的待运批次
+//     （784-69701575：整票 45 件，第一批 CZ329 只装 31 件，剩 14 件还没飞）。
+// 每批起飞取该批「Flight has taken off / Departed」的第一条，落地只认该批在目的站的
+// 到达节点（Goods Status = Flight has arrived / 到达 / RCF），没有到达节点时才退回目的站
+// 第一条事件；落地口径按事件文案判（实际 > 预计 > 计划，见 milestone.go）。
 //
 // 关于交互（README §7 / §6）：
 //   1. 在页面里填好单号；滑块可能页面一打开就在，也可能点了「查询」才弹出来；
@@ -416,8 +420,56 @@
     };
   }
 
-  /** 一批一行（移植 csairBatchRecord）。 */
-  function batchRecord(group, batchPieces, label) {
+  /**
+   * 一批货在目的站的落地时间与判定用的节点文案。
+   *
+   * 落地只认到达类节点（Goods Status 为 Flight has arrived / 到达 / RCF）：
+   * 目的站更早出现的「Air Waybill has been received」「Cargo has been received」
+   * 是单据/货站接收时间，可能早于飞机真正落地（784-69701612 用户反馈）。
+   *
+   * 查找顺序：
+   *  1. 全票里「目的站 + 该批航班号」的到达节点（到达节点没有件数，按件数分批时
+   *     可能被分到别的批，所以按航班号回查）；
+   *  2. 本批里的到达节点（到达节点没写航班号时）；
+   *  3. 本批目的站的第一条事件（老数据首批确实没有到达节点）。
+   */
+  function arrivalPoint(group, all, destination) {
+    const city = str(destination).toUpperCase();
+    if (!city) return { time: '', text: '' };
+    const atDestination = (item) => str(item.station).toUpperCase() === city;
+    const textOf = (item) => `${item.event} ${item.desc || ''}`.trim();
+    const flights = new Set();
+    for (const item of group) {
+      const flight = str(item.flight).toUpperCase();
+      if (flight) flights.add(flight);
+    }
+    for (const item of asList(all)) {
+      if (!atDestination(item) || !isArrivalEvent(item.event)) continue;
+      if (flights.has(str(item.flight).toUpperCase())) {
+        return { time: str(item.time), text: textOf(item) };
+      }
+    }
+    for (const item of group) {
+      if (!atDestination(item) || !isArrivalEvent(item.event)) continue;
+      return { time: str(item.time), text: textOf(item) };
+    }
+    // 兜底（取目的站第一条事件）只在该批确实「挪过地方」时生效：所有事件都还在
+    // 同一个航站（尚未起飞，目的站只是从收货行推出来的）时，不能把收运时间当
+    // 落地（784-69701575 第一批 CZ329 只装了 31 件、还没飞到 YVR）。
+    const stations = new Set();
+    for (const item of group) {
+      const station = str(item.station).toUpperCase();
+      if (station) stations.add(station);
+    }
+    if (stations.size < 2) return { time: '', text: '' };
+    for (const item of group) {
+      if (atDestination(item)) return { time: str(item.time), text: textOf(item) };
+    }
+    return { time: '', text: '' };
+  }
+
+  /** 一批一行（移植 csairBatchRecord）；all 是整票的全部行。 */
+  function batchRecord(group, all, batchPieces, label) {
     let destination = '';
     for (let index = group.length - 1; index >= 0; index -= 1) {
       if (str(group[index].station)) {
@@ -444,16 +496,11 @@
     }
     if (!origin && group.length) origin = str(group[0].station);
 
-    // 落地：该批到达目的站的第一条事件（首批常常只有「Cargo has been received」）
-    let arrival = '';
-    let arrivalText = '';
-    for (const item of group) {
-      if (item.station !== destination || !item.station) continue;
-      arrival = item.time;
-      arrivalText = `${item.event} ${item.desc || ''}`.trim();
-      break;
-    }
-    const arrivalKind = arrival ? arrivalKindFromEvent(arrivalText) : '';
+    // 落地只认 Goods Status 里的到达节点（Flight has arrived / 到达 / RCF）；
+    // 目的站更早的单据/货站接收记录不算落地。
+    const point = arrivalPoint(group, all, destination);
+    const arrival = point.time;
+    const arrivalKind = arrival ? arrivalKindFromEvent(point.text) : '';
 
     let pieces = 0;
     for (const item of group) {
@@ -479,6 +526,68 @@
     };
   }
 
+  /**
+   * 找出被当成独立批次的「收货总数行」。
+   *
+   * 784-69701575 形态：整票 45 件在始发站收货（收货行带 45/888，无航班号），
+   * 第一批只装 31 件（装载行带 31/648），剩下 14 件还没产生带件数的运输节点。
+   * 此时「件数 = 其它批次之和」的合计判定不成立（45 ≠ 31），总数行会被误当成
+   * 件数 45 的一批。识别条件：
+   *   - 该组件数严格大于其余各组件数之和；
+   *   - 组内全部是无航班号的收运类事件（Cargo/Air Waybill has been received）；
+   *   - 其余各组里至少有一个带航班号（说明确实已分批运输）。
+   *
+   * @returns {{index:number, pending:number}} 找不到时 index = -1。
+   */
+  function receiptTotalGroup(groups, items) {
+    let sum = 0;
+    let hasFlightBatch = false;
+    for (const group of groups) {
+      sum += group.pieces;
+      for (const row of group.rows) {
+        if (str(items[row].flight)) hasFlightBatch = true;
+      }
+    }
+    for (let index = 0; index < groups.length; index += 1) {
+      const group = groups[index];
+      if (group.pieces <= sum - group.pieces) continue;
+      const ok = group.rows.length > 0 && group.rows.every((row) => {
+        const item = items[row];
+        return !str(item.flight) && isCargoReceiptEvent(item.event);
+      });
+      if (ok && hasFlightBatch) {
+        return { index, pending: group.pieces - (sum - group.pieces) };
+      }
+    }
+    return { index: -1, pending: 0 };
+  }
+
+  /** 该组首条带航班号事件的时间；没有航班行时 ok=false。 */
+  function groupFlightTime(group, items) {
+    for (const row of group.rows) {
+      if (str(items[row].flight)) return { time: str(items[row].time), ok: true };
+    }
+    return { time: '', ok: false };
+  }
+
+  /** 尚未起运批次的占位记录（与后端 csairPendingRecord 口径一致）。 */
+  function pendingRecord(batches, pieces, label) {
+    const first = batches[0] || {};
+    const last = batches[batches.length - 1] || {};
+    return {
+      flight_no: '',
+      origin: str(first.origin),
+      destination: str(last.destination),
+      departure_time: '',
+      arrival_time: '',
+      arrival_kind: '',
+      status: '运输中',
+      pieces: pieces > 0 ? pieces : null,
+      batch_label: label,
+      milestones: [],
+    };
+  }
+
   /** 分批（< 2 批时返回空数组，调用方走整票一行）。 */
   function splitBatches(items) {
     if (items.length < 2) return [];
@@ -488,11 +597,40 @@
       items.map((item) => item.flight),
     );
     if (groups.length <= 1) return [];
+
+    // 收货总数行不是一批：并回第一批当里程碑，剩余件数补一条待运批次
+    //（784-69701575：整票 45 件，第一批只装 31 件，剩 14 件还没飞）。
+    let pending = 0;
+    const hit = receiptTotalGroup(groups, items);
+    if (hit.index >= 0) {
+      pending = hit.pending > 0 ? hit.pending : 0;
+      const totalRows = groups[hit.index].rows;
+      groups.splice(hit.index, 1);
+      for (const group of groups) {
+        if (group.rows.length) {
+          group.rows = [...totalRows, ...group.rows];
+          break;
+        }
+      }
+    }
+
+    // 批次顺序：有航班的批在前（按首条航班事件的时间），没航班的组（如组合表
+    // Cargo Assembly 行凑成的「待运」组）排最后——它们还没排班。
+    const withTime = groups.map((group) => ({ group, flight: groupFlightTime(group, items) }));
+    withTime.sort((left, right) => {
+      if (left.flight.ok !== right.flight.ok) return left.flight.ok ? -1 : 1;
+      if (left.flight.ok && right.flight.ok) {
+        return left.flight.time < right.flight.time ? -1 : left.flight.time > right.flight.time ? 1 : 0;
+      }
+      return 0;
+    });
+
     const batches = [];
-    for (const group of groups) {
+    for (const { group } of withTime) {
       if (!group.rows.length) continue;
       batches.push({ pieces: group.pieces, items: group.rows.map((index) => items[index]) });
     }
+    if (pending > 0) batches.push({ pieces: pending, items: [], pending: true });
     if (batches.length < 2) return [];
     return batches;
   }
@@ -509,10 +647,11 @@
     if (!items.length) return [];
     const batches = splitBatches(items);
     if (!batches.length) return [AT.records.make(summaryRecord(items), now)];
-    return batches.map((batch, index) => AT.records.make(
-      batchRecord(batch.items, batch.pieces, batchLabel(index, batches.length)),
-      now,
-    ));
+    return batches.map((batch, index) => {
+      const label = batchLabel(index, batches.length);
+      if (batch.pending) return AT.records.make(pendingRecord(batches, batch.pieces, label), now);
+      return AT.records.make(batchRecord(batch.items, items, batch.pieces, label), now);
+    });
   }
 
   // =========================================================================

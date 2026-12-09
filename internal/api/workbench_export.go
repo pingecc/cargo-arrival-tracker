@@ -120,6 +120,7 @@ func buildTrackingRows(items []workbench.Shipment, meta *excel.TrackingMeta) []e
 			Destination:   trackingDestination(item.Batches),
 			Status:        trackingText(item.Status),
 			Batch:         trackingBatch(item),
+			DepartureTime: trackingDeparture(item.Batches),
 			ArrivalTime:   trackingText(item.ArrivalTime),
 			ArrivalKind:   trackingText(item.ArrivalKind),
 			LastCheckedAt: trackingText(item.LastCheckedAt),
@@ -226,6 +227,17 @@ func trackingOrigin(batches []workbench.Batch) string {
 	for _, batch := range batches {
 		if origin := trackingText(batch.Origin); origin != "" {
 			return origin
+		}
+	}
+	return ""
+}
+
+// trackingDeparture 起飞时间：首程离港时间（与页面「起飞时间」列同口径），
+// 分批票取第一批有时间的批次。
+func trackingDeparture(batches []workbench.Batch) string {
+	for _, batch := range batches {
+		if departure := trackingText(batch.DepartureTime); departure != "" {
+			return departure
 		}
 	}
 	return ""

@@ -506,6 +506,7 @@ func (s *Server) buildExportTrackingRows(rows []map[string]any, meta *excel.Trac
 			Destination:      exportText(raw, "destination"),
 			Status:           exportText(raw, "status"),
 			Batch:            exportBatchText(isSplit, batchCount),
+			DepartureTime:    exportText(raw, "departure_time"),
 			ArrivalTime:      exportText(raw, "arrival_time"),
 			ArrivalKind:      exportText(raw, "arrival_kind"),
 			ActualArrival:    exportText(raw, "actual_arrival"),
