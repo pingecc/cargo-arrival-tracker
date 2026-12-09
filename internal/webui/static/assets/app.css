@@ -420,6 +420,8 @@ button.kpi:hover { border-color: #bfd3fb; background: var(--surface-hover); }
 .awb-cell .awb:hover { background: var(--accent-soft); color: var(--accent); }
 .awb-cell .awb:active { background: #dbeafe; }
 .err-dot { width: 6px; height: 6px; border-radius: 99px; background: var(--danger); flex: none; }
+/* 灰点 = 航司端暂无这票数据（不是查询失败），和红点「异常」区分开 */
+.err-dot.is-muted { background: var(--muted); }
 /* 行内「正在查询」：点刷新后列表里立刻有反馈，不用等 20 秒自动刷新 */
 .awb-cell .checking-dot { display: inline-flex; flex: none; }
 .awb-cell .checking-dot .spinner { width: 11px; height: 11px; border-width: 2px; }
@@ -496,11 +498,14 @@ button.kpi:hover { border-color: #bfd3fb; background: var(--surface-hover); }
 .detail-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 /* 「立即刷新」的进度/结果：抽屉里必须看得见（banner 在遮罩下面，用户看不到） */
 .detail-note {
-  display: flex; align-items: center; gap: 8px; margin-top: -6px;
+  display: flex; align-items: flex-start; gap: 8px; margin-top: -6px;
   padding: 8px 12px; border-radius: 8px; background: var(--inset);
-  font-size: 12px; color: var(--text); word-break: break-word;
+  font-size: 12px; line-height: 1.6; color: var(--text); word-break: break-word;
 }
 .detail-note.is-error { background: var(--danger-soft); color: var(--danger); }
+/* 「暂无数据」是正常业务状态，用蓝色提示，不要用报警红 */
+.detail-note.is-info { background: var(--accent-soft); color: var(--accent); }
+.detail-note .ico { margin-top: 2px; }
 .detail-note .spinner { width: 13px; height: 13px; border-width: 2px; flex: none; }
 .detail-note .ico { width: 14px; height: 14px; flex: none; }
 .batch-card {

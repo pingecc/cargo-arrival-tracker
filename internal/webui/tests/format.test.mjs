@@ -81,9 +81,11 @@ test('事件与通知摘要文案', () => {
 })
 
 test('筛选标签与导出文件名', () => {
-  assert.equal(FILTERS.length, 6)
+  assert.equal(FILTERS.length, 7)
   assert.equal(filterLabel('all'), '全部')
   assert.equal(filterLabel('paused'), '已暂停')
+  assert.equal(filterLabel('error'), '异常')
+  assert.equal(filterLabel('no_data'), '暂无数据')
   assert.equal(filterLabel('unknown'), '全部')
 
   assert.equal(fileStamp(new Date(2026, 11, 2, 9, 5, 7)), '20261202-090507')
@@ -252,6 +254,39 @@ test('groupQueryRows 按票汇总，口径与工作台跟踪列表一致', () =>
   assert.equal(failed.batch_count, 0)
   assert.equal(failed.pieces, null)
   assert.equal(failed.arrival_time, '')
+})
+
+test('groupQueryRows 区分「航司暂无数据」与真正的查询失败', () => {
+  const rows = [
+    // 东航这类：站点明确说没有这票 → 暂无数据，不是故障
+    { awb: '112-96045143', ok: false, no_data: true,
+      error: '东航未查询到运单 112-96045143 的追踪信息（请核对单号，或稍后重试）' },
+    // 超时/风控 → 真正的异常
+    { awb: '112-96045154', ok: false, error: '查询超时（120 秒），请稍后重试' },
+    // 一票里一部分成功、一部分是「暂无数据」：仍然按异常（不能掩盖另一批的失败）
+    queryRecord({ awb: '160-19553936', batch_label: '1/2', pieces: 41,
+      arrival_time: '2026-11-11 21:25', arrival_kind: '实际' }),
+    { awb: '160-19553936', ok: false, no_data: true, error: '未查询到第 2 批' },
+  ]
+  const tickets = groupQueryRows(rows)
+  const byAWB = new Map(tickets.map((item) => [item.awb, item]))
+
+  const noData = byAWB.get('112-96045143')
+  assert.equal(noData.ok, false)
+  assert.equal(noData.last_error_kind, 'no_data')
+  assert.match(noData.last_error, /未查询到运单/)
+
+  const broken = byAWB.get('112-96045154')
+  assert.equal(broken.ok, false)
+  assert.equal(broken.last_error_kind, 'error')
+
+  const partial = byAWB.get('160-19553936')
+  assert.equal(partial.ok, false)
+  assert.equal(partial.last_error_kind, 'error')  // 有成功的批次，不能算「暂无数据」
+
+  // 成功的票没有失败性质
+  const okTicket = groupQueryRows([queryRecord({ awb: '888-12345678' })])[0]
+  assert.equal(okTicket.last_error_kind, '')
 })
 
 test('groupQueryRows 部分批次失败：结果算异常，落地仍取成功批次', () => {

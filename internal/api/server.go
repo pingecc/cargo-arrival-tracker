@@ -528,6 +528,7 @@ func (s *Server) buildExportTrackingRows(rows []map[string]any, meta *excel.Trac
 			row.Pieces = pieces
 			row.PiecesSet = true
 		}
+		noDataRow := false
 		if row.OK {
 			row.Result = "正常"
 		} else {
@@ -535,7 +536,13 @@ func (s *Server) buildExportTrackingRows(rows []map[string]any, meta *excel.Trac
 			if detail == "" {
 				detail = "查询失败"
 			}
-			row.Result = "异常：" + detail
+			// 前端汇总行会带 last_error_kind：no_data = 航司端暂无此票数据，不是故障。
+			if strings.EqualFold(exportText(raw, "last_error_kind"), workbench.FailureKindNoData) {
+				row.Result = "暂无数据：" + detail
+				noDataRow = true
+			} else {
+				row.Result = "异常：" + detail
+			}
 		}
 		if item, found := tracked[awbNumber]; found {
 			row.Tracking = trackingState(*item)
@@ -562,7 +569,11 @@ func (s *Server) buildExportTrackingRows(rows []map[string]any, meta *excel.Trac
 				meta.Split++
 			}
 			if !row.OK {
-				meta.Error++
+				if noDataRow {
+					meta.NoData++
+				} else {
+					meta.Error++
+				}
 			}
 		}
 	}

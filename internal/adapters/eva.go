@@ -169,7 +169,7 @@ func (a *EvaAirAdapter) Fetch(ctx context.Context, rule *rules.Rule, awb string)
 		return nil, Errorf("长荣返回提示：%s", errorText)
 	}
 	if strings.TrimSpace(anyval.AsString(payload["AWBNo"])) == "" {
-		return nil, Errorf("长荣未查询到运单 %s-%s 的追踪信息（可能运单号有误或该票尚未在长荣系统中建立）",
+		return nil, NoDataf("长荣未查询到运单 %s-%s 的追踪信息（可能运单号有误或该票尚未在长荣系统中建立）",
 			prefix, serial)
 	}
 

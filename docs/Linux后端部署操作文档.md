@@ -162,6 +162,10 @@ powershell -ExecutionPolicy Bypass -File tools\deploy.ps1
 停服务 → 备份旧二进制/规则/history.db 到 `/var/backups/arrival-tracker/` → 原子替换 →
 启动 → 健康检查与 SHA256 复核；**任何一步失败会自动回滚并重新拉起旧版本**。
 
+备份策略：每次部署留下一批备份（同一时间戳的二进制 + 规则 + `history.db` tar 包），
+**健康检查通过后自动清理，只保留最近 2 批**（`-KeepBackups 5` 可改，`-KeepBackups 0` 表示不清理）。
+清理只删 `/var/backups/arrival-tracker` 里这三种备份文件，失败时绝不删旧备份（回滚还要用）。
+
 关于自动提交：
 
 - 编译通过后才提交，编译失败不会留下半成品提交
@@ -182,6 +186,7 @@ deploy.bat -NoCommit         # 这次不自动提交
 deploy.bat -KeepConfig       # 不覆盖服务器上的 config/airlines.json
 deploy.bat -Rollback         # 回滚到最近一次备份
 deploy.bat -ListBackups      # 看服务器上有哪些备份
+deploy.bat -KeepBackups 5    # 部署成功后只保留最近 5 份备份（默认 2，0 = 全部保留）
 deploy.bat -SetupSsh         # 换电脑时配一次 SSH 免密
 deploy.bat -CleanStray       # 顺手清掉服务器上误传的旧二进制
 ```

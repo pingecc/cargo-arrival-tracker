@@ -18,6 +18,7 @@
     .\tools\deploy.ps1 -Rollback       回滚服务器到最近一次备份
     .\tools\deploy.ps1 -ListBackups    看备份列表
     .\tools\deploy.ps1 -Test           部署前先跑 go test ./...
+    .\tools\deploy.ps1 -KeepBackups 5  部署成功后只留最近 5 份备份（默认 2，0 = 不清理）
 #>
 param(
     [switch]$Yes,
@@ -31,6 +32,8 @@ param(
     [switch]$Test,
     [switch]$SetupSsh,
     [switch]$NoCommit,
+    [ValidateRange(0, 1000)]
+    [int]$KeepBackups = 2,
     [string]$Message = "",
     [string]$Server = "root@192.168.5.27",
     [int]$Port = 8771,
@@ -214,6 +217,7 @@ if ($ListBackups) { $wslArgs += "--list-backups" }
 if ($KeepConfig) { $wslArgs += "--keep-config" }
 if ($SkipDbBackup) { $wslArgs += "--skip-db-backup" }
 if ($CleanStray) { $wslArgs += "--clean-stray" }
+$wslArgs += @("--keep-backups", "$KeepBackups")
 if (-not [string]::IsNullOrWhiteSpace($commitSha)) { $wslArgs += @("--commit", $commitSha) }
 
 Write-Host "==> [3/3] 进入 WSL 部署（$Server）"

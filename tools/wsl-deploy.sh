@@ -19,6 +19,7 @@
 #   --artifact <路径>                   指定要上传的二进制
 #   --keep-config                       不覆盖服务器上的 config/airlines.json
 #   --skip-db-backup                    不备份 history.db
+#   --keep-backups <n>                  部署成功后只保留最近 n 份备份（默认 2，0 = 不清理）
 #   --clean-stray                       清理误传进 config/、data/ 的旧二进制与 -run* 目录
 #   --test                              部署前跑 go test ./...
 #
@@ -28,6 +29,8 @@
 #   - data/ 目录（history.db、浏览器 profile）不会被覆盖，只备份 history.db。
 #   - 升级流程：停服务 → 备份二进制/规则/历史库 → 原子替换 → 启动 → 健康检查，
 #     任何一步失败自动回滚并重新拉起旧版本。
+#   - 备份在 /var/backups/arrival-tracker，每次部署一批（二进制 + 规则 + 历史库，
+#     同一时间戳）；健康检查通过后自动清理，只留最近 2 批（--keep-backups 可改）。
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -45,6 +48,9 @@ DRY_RUN=0
 SETUP_SSH=0
 KEEP_CONFIG=0
 SKIP_DB_BACKUP=0
+# 部署成功后只保留最近几份备份（按时间戳成组：二进制 + 规则 + 历史库）。
+# 0 = 不清理，保留全部。
+KEEP_BACKUPS=2
 CLEAN_STRAY=0
 RUN_TESTS=0
 DO_ROLLBACK=0
@@ -84,6 +90,7 @@ usage() {
   --artifact <路径>      手工指定二进制（默认 dist/linux/arrival-tracker-linux-<arch>）
   --keep-config          不覆盖服务器上的 config/airlines.json
   --skip-db-backup       不备份 history.db
+  --keep-backups <n>     部署成功后只保留最近 n 份备份（默认 2）；0 = 不清理，保留全部
   --clean-stray          清理误传进 config/、data/ 的旧二进制与 -run* 目录
   --test                 部署前跑 go test ./...
   -h, --help             显示本帮助
@@ -103,6 +110,7 @@ while [[ $# -gt 0 ]]; do
     --list-backups) LIST_BACKUPS=1; shift ;;
     --keep-config) KEEP_CONFIG=1; shift ;;
     --skip-db-backup) SKIP_DB_BACKUP=1; shift ;;
+    --keep-backups) [[ -n "${2:-}" ]] || die "--keep-backups 需要参数"; KEEP_BACKUPS="$2"; shift 2 ;;
     --clean-stray) CLEAN_STRAY=1; shift ;;
     --test) RUN_TESTS=1; shift ;;
     --server) [[ -n "${2:-}" ]] || die "--server 需要参数"; SERVER="$2"; shift 2 ;;
@@ -121,6 +129,7 @@ HOST="${SERVER#*@}"
 SSH_USER="${SERVER%@*}"
 [[ -n "$HOST" && "$HOST" != "$SERVER" ]] || die "--server 的格式应为 user@host"
 [[ "$PORT" =~ ^[0-9]+$ ]] || die "--port 不是数字：$PORT"
+[[ "$KEEP_BACKUPS" =~ ^[0-9]+$ ]] || die "--keep-backups 不是数字：$KEEP_BACKUPS"
 [[ "$ARCH" == "amd64" || "$ARCH" == "arm64" ]] || die "--arch 只能是 amd64 或 arm64"
 [[ -n "$BACKUP_DIR" ]] || BACKUP_DIR="/var/backups/$SERVICE"
 
@@ -377,7 +386,12 @@ if [[ $DRY_RUN -eq 1 ]]; then
   if [[ $UPLOAD_CONFIG -eq 1 ]]; then
     note "[dry-run] scp config/airlines.json → $SERVER:$STAGED_CONFIG"
   fi
-  note "[dry-run] 服务器上：备份 → 停服务 → 备份历史库 → 替换规则 → 原子替换二进制 → 启动 → 健康检查"
+  note "[dry-run] 服务器上：备份 → 停服务 → 备份历史库 → 替换规则 → 原子替换二进制 → 启动 → 健康检查 → 清理旧备份"
+  if [[ "$KEEP_BACKUPS" == "0" ]]; then
+    note "[dry-run] 备份保留：全部（--keep-backups 0）"
+  else
+    note "[dry-run] 备份保留：最近 $KEEP_BACKUPS 份"
+  fi
   echo "==> [5/6] [dry-run] 跳过"
   echo "==> [6/6] [dry-run] 完成后校验 $health_url 的 ok=true"
   exit 0
@@ -405,6 +419,7 @@ set -euo pipefail
 UPLOAD_CONFIG="${UPLOAD_CONFIG:-0}"
 STAGED_CONFIG="${STAGED_CONFIG:-}"
 SKIP_DB_BACKUP="${SKIP_DB_BACKUP:-0}"
+KEEP_BACKUPS="${KEEP_BACKUPS:-2}"
 CLEAN_STRAY="${CLEAN_STRAY:-0}"
 COMMIT="${COMMIT:-}"
 
@@ -419,6 +434,46 @@ OWNER="$(systemctl show -p User --value "$SERVICE" 2>/dev/null || true)"; OWNER=
 GROUP="$(systemctl show -p Group --value "$SERVICE" 2>/dev/null || true)"; GROUP="${GROUP:-$OWNER}"
 
 log() { printf '%s\n' "$*"; }
+
+# prune_backups 部署成功后清理旧备份，只保留最近 $KEEP_BACKUPS 份。
+#
+# 一次部署会在 BACKUP_DIR 里留下同一时间戳的 2~3 个文件（二进制 / 规则 / 历史库），
+# 所以按时间戳成组保留，不能逐个文件数——否则同一批会被算成好几份。
+# KEEP_BACKUPS=0 表示不清理（保留全部）。只在健康检查通过后调用，失败绝不删旧备份。
+prune_backups() {
+  if [ "$KEEP_BACKUPS" = "0" ]; then
+    log "[清理] 保留全部备份（--keep-backups 0）"
+    return 0
+  fi
+  local stamps ts index=0 file
+  stamps="$(
+    {
+      ls -1 "$BACKUP_DIR"/arrival-tracker-* "$BACKUP_DIR"/airlines-*.json "$BACKUP_DIR"/history-*.tar.gz 2>/dev/null || true
+    } | sed -e 's#.*/##' \
+        -e 's/^arrival-tracker-//' \
+        -e 's/^airlines-//' -e 's/\.json$//' \
+        -e 's/^history-//' -e 's/\.tar\.gz$//' \
+      | sort -ru
+  )" || true
+  while IFS= read -r ts; do
+    [ -n "$ts" ] || continue
+    index=$((index + 1))
+    if [ "$index" -le "$KEEP_BACKUPS" ]; then
+      continue
+    fi
+    for file in "$BACKUP_DIR/arrival-tracker-$ts" "$BACKUP_DIR/airlines-$ts.json" "$BACKUP_DIR/history-$ts.tar.gz"; do
+      [ -f "$file" ] || continue
+      if rm -f -- "$file" 2>/dev/null; then
+        log "[清理] 删除旧备份 $(basename "$file")"
+      else
+        log "[清理] 删除失败（保留）$file"
+      fi
+    done
+  done <<EOF
+$stamps
+EOF
+  return 0
+}
 
 rollback() {
   log "[回滚] 用 $BACKUP_BIN 恢复旧版本"
@@ -556,12 +611,21 @@ if [ -n "$STAGED_CONFIG" ]; then
   rm -f "$STAGED_CONFIG" 2>/dev/null || true
 fi
 
+# 健康检查已通过，才清理旧备份（失败路径不能删，回滚还要用）；
+# 清理本身出问题也不能把一次成功的部署变成失败（否则 trap 会回滚到旧版本）。
+prune_backups || log "[清理] 清理旧备份失败（不影响本次部署）"
+
 log "健康检查通过：$body"
 log "二进制备份：$BACKUP_BIN"
+if [ "$KEEP_BACKUPS" = "0" ]; then
+  log "备份保留：全部（--keep-backups 0）"
+else
+  log "备份保留：最近 $KEEP_BACKUPS 份（--keep-backups N 可改）"
+fi
 REMOTE_INSTALL
 
 if ! ssh "${SSH_OPTS[@]}" "$SERVER" \
-  "$(remote_env) STAGED='$STAGED' SHA256='$SHA256' UPLOAD_CONFIG='$UPLOAD_CONFIG' STAGED_CONFIG='$STAGED_CONFIG' SKIP_DB_BACKUP='$SKIP_DB_BACKUP' CLEAN_STRAY='$CLEAN_STRAY' COMMIT='$COMMIT' bash -s" \
+  "$(remote_env) STAGED='$STAGED' SHA256='$SHA256' UPLOAD_CONFIG='$UPLOAD_CONFIG' STAGED_CONFIG='$STAGED_CONFIG' SKIP_DB_BACKUP='$SKIP_DB_BACKUP' KEEP_BACKUPS='$KEEP_BACKUPS' CLEAN_STRAY='$CLEAN_STRAY' COMMIT='$COMMIT' bash -s" \
   <"$install_script"; then
   echo ""
   echo "部署失败。服务若没能自动恢复，先回滚："
@@ -600,5 +664,10 @@ echo "部署成功"
 [[ -n "$COMMIT" ]] && echo "  提交：$COMMIT（已写入本地 git，未 push）"
 echo "  访问：http://$HOST:$PORT/"
 echo "  备份：$BACKUP_DIR/arrival-tracker-<时间戳>"
+if [[ "$KEEP_BACKUPS" == "0" ]]; then
+  echo "  保留：全部备份（--keep-backups 0）"
+else
+  echo "  保留：最近 $KEEP_BACKUPS 份（--keep-backups N 可改，0 = 不清理）"
+fi
 echo "  回滚：wsl -e bash tools/wsl-deploy.sh --rollback"
 echo "  日志：ssh $SERVER 'journalctl -u $SERVICE -f'"

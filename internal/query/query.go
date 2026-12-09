@@ -94,14 +94,17 @@ func (q *Queryer) Query(ctx context.Context, raw string) []model.Result {
 	if q.Settings != nil && !q.Settings.AWBHubFallback {
 		return results
 	}
-	fallback, reason := q.queryAWBHub(ctx, raw)
+	fallback, noDataFallback, reason := q.queryAWBHub(ctx, raw)
 	if len(fallback) > 0 {
 		return fallback
 	}
 	// 兜底也没拿到：在主错误后面补一句，避免用户以为没走 AWBHub
 	hint := "（AWBHub 也没有该运单的数据）"
-	if reason != "" {
-		hint = "（AWBHub 兜底失败：" + reason + "）"
+	if !noDataFallback {
+		hint = ""
+		if reason != "" {
+			hint = "（AWBHub 兜底失败：" + reason + "）"
+		}
 	}
 	for index := range results {
 		if results[index].OK || results[index].Error == nil {
@@ -186,6 +189,16 @@ func (q *Queryer) queryPrimary(ctx context.Context, raw string) []model.Result {
 		return failure("提单号为空", "")
 	}
 
+	// noDataFailure: 「航司系统里没有这票的数据」不是抓取失败，单独标记，
+	// 工作台据此显示「暂无数据」而不是「异常」。
+	noDataFailure := func(err error, pageHTML string) []model.Result {
+		results := failure(err.Error(), pageHTML)
+		if adapters.IsNoData(err) {
+			results[0].NoData = true
+		}
+		return results
+	}
+
 	rule := q.Registry().Match(parsed.Canonical)
 	if rule == nil {
 		if parsed.Prefix != "" {
@@ -223,7 +236,7 @@ func (q *Queryer) queryPrimary(ctx context.Context, raw string) []model.Result {
 		if errors.Is(fetchCtx.Err(), context.DeadlineExceeded) {
 			return failure("查询超时（"+formatSeconds(overall.Seconds())+" 秒），请稍后重试", pageHTML)
 		}
-		return failure(err.Error(), pageHTML)
+		return noDataFailure(err, pageHTML)
 	}
 	pageHTML = result.HTML
 
@@ -360,7 +373,11 @@ func (q *Queryer) QueryManual(ctx context.Context, raw string, windowSeconds int
 
 	result, err := safeManualFetch(ctx, manual, rule, parsed.Canonical, window)
 	if err != nil {
-		return failure(err.Error())
+		results := failure(err.Error())
+		if adapters.IsNoData(err) {
+			results[0].NoData = true
+		}
+		return results
 	}
 
 	sourceURL := result.URL
@@ -501,15 +518,16 @@ func hasOK(results []model.Result) bool {
 }
 
 // queryAWBHub 用 AWBHub 聚合站兜底：航司自己的适配器失败（风控、验证码、站点改版）时再试一次。
-// 返回 nil 表示兜底也没拿到数据，调用方保留原来的失败信息。
-func (q *Queryer) queryAWBHub(ctx context.Context, raw string) ([]model.Result, string) {
+// 返回 (nil, true, "") 表示兜底也没有这票的数据；返回 (nil, false, 原因) 表示兜底本身失败，
+// 调用方保留原来的失败信息。
+func (q *Queryer) queryAWBHub(ctx context.Context, raw string) ([]model.Result, bool, string) {
 	parsed := awb.Parse(raw)
 	if parsed.Canonical == "" {
-		return nil, "提单号为空"
+		return nil, false, "提单号为空"
 	}
 	adapter, err := q.Adapters.Get("awbhub")
 	if err != nil {
-		return nil, "适配器不可用"
+		return nil, false, "适配器不可用"
 	}
 
 	rule := q.Registry().Match(parsed.Canonical)
@@ -537,20 +555,21 @@ func (q *Queryer) queryAWBHub(ctx context.Context, raw string) ([]model.Result, 
 	if err != nil {
 		message := err.Error()
 		// 适配器把「没有这票的数据」也报成 error：这种情况按没数据提示，不按失败提示
-		if strings.Contains(message, "没有") || strings.Contains(strings.ToLower(message), "not found") {
-			return nil, ""
+		if adapters.IsNoData(err) ||
+			strings.Contains(message, "没有") || strings.Contains(strings.ToLower(message), "not found") {
+			return nil, true, ""
 		}
 		reason := "超时"
 		if !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, context.Canceled) {
 			reason = shortenFallbackError(err)
 		}
 		log.Printf("AWBHub 兜底查询 %s 失败：%v", parsed.Canonical, err)
-		return nil, reason
+		return nil, false, reason
 	}
 	if result == nil || len(result.Records) == 0 {
-		return nil, ""
+		return nil, true, ""
 	}
-	return recordsToResults(result.Records, result.URL, name, parsed.Prefix, raw, started), ""
+	return recordsToResults(result.Records, result.URL, name, parsed.Prefix, raw, started), false, ""
 }
 
 func shortenFallbackError(err error) string {

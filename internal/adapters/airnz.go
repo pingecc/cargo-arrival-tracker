@@ -864,7 +864,7 @@ func (a *AirNZAdapter) Fetch(ctx context.Context, rule *rules.Rule, awb string) 
 		}
 		// 无单/格式错误不重试
 		if adapterErr, ok := fetchErr.(*AdapterError); ok && adapterErr.Message == airNZNotFoundSignal {
-			return nil, Errorf("新西兰航空未查到该运单：%s（该前缀单据可能不存在或已过期）", awb)
+			return nil, NoDataf("新西兰航空未查到该运单：%s（该前缀单据可能不存在或已过期）", awb)
 		}
 		lastReason = fetchErr.Error()
 		sleepWithContext(ctx, time.Duration(1500*attempt)*time.Millisecond)

@@ -546,7 +546,7 @@ func (a *TurkishAdapter) Fetch(ctx context.Context, rule *rules.Rule, awb string
 				continue
 			}
 			if len(records) == 0 {
-				return nil, Errorf("土耳其航空未查询到运单 %s-%s 的轨迹（可能尚未收运或单号有误）", prefix, serial)
+				return nil, NoDataf("土耳其航空未查询到运单 %s-%s 的轨迹（可能尚未收运或单号有误）", prefix, serial)
 			}
 			return &FetchResult{HTML: pageHTML, URL: finalURL, StatusCode: 200, Records: records}, nil
 		}

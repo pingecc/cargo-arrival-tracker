@@ -105,7 +105,7 @@ func ParseEthiopian(doc *goquery.Document, awbNumber string) ([]map[string]any, 
 		return nil, Errorf("埃塞俄比亚航空页面结构异常")
 	}
 	if regexp.MustCompile(`(?i)no records|not found|no data`).MatchString(text) {
-		return nil, Errorf("埃塞俄比亚航空没有 %s 的追踪数据", awbNumber)
+		return nil, NoDataf("埃塞俄比亚航空没有 %s 的追踪数据", awbNumber)
 	}
 
 	summary := ethiopianSummary(doc)

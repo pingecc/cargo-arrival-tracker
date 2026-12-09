@@ -10,6 +10,23 @@ import (
 // ErrNotFound 跟踪记录不存在。
 var ErrNotFound = errors.New("提单不存在")
 
+// 最近一次查询失败的两种性质，存在 workbench_shipments.last_error_kind。
+const (
+	// FailureKindError 查询本身失败：超时、风控、验证码、页面改版等，需要人工处理。
+	FailureKindError = "error"
+	// FailureKindNoData 航司系统里没有这票的数据：通常还没收运/录入，或单号有误。
+	// 这是正常业务状态，不是系统故障，列表里显示「暂无数据」而不是「异常」。
+	FailureKindNoData = "no_data"
+)
+
+// NormalizeFailureKind 把外部传入的失败性质收敛到两个枚举值（未知一律按 error）。
+func NormalizeFailureKind(kind string) string {
+	if strings.EqualFold(strings.TrimSpace(kind), FailureKindNoData) {
+		return FailureKindNoData
+	}
+	return FailureKindError
+}
+
 // ValidationError 调用方参数错误（HTTP 400）。
 type ValidationError struct {
 	Message string
@@ -41,6 +58,9 @@ type Shipment struct {
 	LastSuccessAt       *string        `json:"last_success_at"`
 	NextCheckAt         *string        `json:"next_check_at"`
 	LastError           *string        `json:"last_error"`
+	// LastErrorKind 最近一次失败的性质：error（查询失败）/ no_data（航司暂无数据）。
+	// 没有失败记录时为 null。
+	LastErrorKind       *string        `json:"last_error_kind"`
 	FailureCount        int            `json:"failure_count"`
 	AirlineCode         *string        `json:"airline_code"`
 	AirlineName         *string        `json:"airline_name"`
@@ -142,6 +162,8 @@ type Counts struct {
 	Landed      int `json:"landed"`
 	Split       int `json:"split"`
 	Error       int `json:"error"`
+	// NoData 航司端暂无数据（不是查询失败）的提单数，单独统计避免混进「异常」。
+	NoData      int `json:"no_data"`
 	Paused      int `json:"paused"`
 	TodayLanded int `json:"today_landed"`
 }

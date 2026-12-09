@@ -26,7 +26,7 @@ export function action(name, handler) {
 
 export function defaultSummary() {
   return {
-    counts: { total: 0, active: 0, landed: 0, split: 0, error: 0, paused: 0, today_landed: 0 },
+    counts: { total: 0, active: 0, landed: 0, split: 0, error: 0, no_data: 0, paused: 0, today_landed: 0 },
     tracking: {
       enabled: false,
       interval_minutes: 0,

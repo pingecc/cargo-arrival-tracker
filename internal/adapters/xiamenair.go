@@ -436,7 +436,7 @@ func (a *XiamenAirAdapter) Fetch(ctx context.Context, rule *rules.Rule, awb stri
 
 	records := buildXiamenAirRecords(payload, arrivalTZ)
 	if len(records) == 0 {
-		return nil, Errorf("厦航未查询到运单 %s 的追踪信息（当前仅支持 %s→%s 航线，且城市对必须与运单一致；"+
+		return nil, NoDataf("厦航未查询到运单 %s 的追踪信息（当前仅支持 %s→%s 航线，且城市对必须与运单一致；"+
 			"请核对运单号或航线）", number, firstNonEmpty(depCity, "?"), firstNonEmpty(arrCity, "?"))
 	}
 

@@ -129,7 +129,7 @@ func (a *KoreanAirAdapter) Fetch(ctx context.Context, rule *rules.Rule, awb stri
 
 	shipment := koreanAirFirstShipment(body)
 	if shipment == nil {
-		return nil, Errorf("大韩航空接口未返回运单数据（可能无此运单记录）")
+		return nil, NoDataf("大韩航空接口未返回运单数据（可能无此运单记录）")
 	}
 	for _, message := range anyval.RawList(shipment["bookingMessages"]) {
 		object := anyval.AsMap(message)

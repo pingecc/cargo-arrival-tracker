@@ -119,7 +119,7 @@ func TestStoreAddApplyAndNotify(t *testing.T) {
 	}
 
 	// 失败不应清空上次成功批次。
-	if err := store.RecordFailure("160-19553936", "航司站点超时", "2026-11-24 14:15:00"); err != nil {
+	if err := store.RecordFailure("160-19553936", "航司站点超时", FailureKindError, "2026-11-24 14:15:00"); err != nil {
 		t.Fatalf("记录失败：%v", err)
 	}
 	afterFailure, err := store.GetShipment("160-19553936")
@@ -273,7 +273,7 @@ func TestStoreLandingEventAndBackoff(t *testing.T) {
 	if err != nil || shipment == nil || !shipment.Landed {
 		t.Fatalf("landed = %+v", shipment)
 	}
-	if err := store.RecordFailure("160-19553936", "超时", "2026-11-24 14:20:00"); err != nil {
+	if err := store.RecordFailure("160-19553936", "超时", FailureKindError, "2026-11-24 14:20:00"); err != nil {
 		t.Fatalf("记录失败：%v", err)
 	}
 	shipment, _ = store.GetShipment("160-19553936")

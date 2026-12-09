@@ -740,7 +740,7 @@ func (s *Service) check(awbNumber string) {
 		if recovered := recover(); recovered != nil {
 			log.Printf("[跟踪] 查询 %s 出现异常：%v", awbNumber, recovered)
 			now := NowText()
-			_ = s.store.RecordFailure(awbNumber, "查询出现异常，请查看服务端日志", now)
+			_ = s.store.RecordFailure(awbNumber, "查询出现异常，请查看服务端日志", FailureKindError, now)
 		}
 	}()
 	if s.closed.Load() {
@@ -760,6 +760,7 @@ func (s *Service) check(awbNumber string) {
 	}
 	ok := false
 	message := ""
+	noDataOnly := len(results) > 0
 	for _, result := range results {
 		if result.OK {
 			ok = true
@@ -768,12 +769,20 @@ func (s *Service) check(awbNumber string) {
 		if message == "" {
 			message = textOf(result.Error)
 		}
+		if !result.NoData {
+			noDataOnly = false
+		}
 	}
 	if !ok {
 		if message == "" {
 			message = "查询失败"
 		}
-		if err := s.store.RecordFailure(awbNumber, message, now); err != nil {
+		// 全部失败都是「航司暂无数据」时按正常业务状态记录，页面显示「暂无数据」。
+		kind := FailureKindError
+		if noDataOnly {
+			kind = FailureKindNoData
+		}
+		if err := s.store.RecordFailure(awbNumber, message, kind, now); err != nil {
 			log.Printf("[跟踪] 记录 %s 失败状态失败：%v", awbNumber, err)
 		}
 		log.Printf("[跟踪] %s 查询失败：%s", awbNumber, message)

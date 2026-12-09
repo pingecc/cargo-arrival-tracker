@@ -166,6 +166,40 @@ func TestAWBHubFallbackReasonAppended(t *testing.T) {
 	}
 }
 
+// 航司站点明确「没有这票」时，结果要打上 no_data 标记：工作台据此显示「暂无数据」，
+// 而不是让单证员以为查询失败去排查系统。
+func TestQueryMarksNoDataWhenAirlineHasNothing(t *testing.T) {
+	primary := &fakeAdapter{err: adapters.NoDataf("土耳其航空未查询到运单 %s 的轨迹（可能尚未收运或单号有误）", "235-99369001")}
+	hub := &fakeAdapter{err: adapters.NoDataf("AWBHub 没有 %s 的追踪数据", "235-99369001")}
+
+	results := newFallbackQueryer(primary, hub, true).Query(context.Background(), "235-99369001")
+	if len(results) != 1 || results[0].OK {
+		t.Fatalf("两边都没有数据时不应成功：%+v", results)
+	}
+	if !results[0].NoData {
+		t.Fatalf("应标记为暂无数据（NoData），实际 %+v", results[0])
+	}
+	message := deref(results[0].Error)
+	if !strings.Contains(message, "未查询到运单") {
+		t.Fatalf("保留航司原始文案：%q", message)
+	}
+	if !strings.Contains(message, "AWBHub 也没有该运单的数据") {
+		t.Fatalf("应说明 AWBHub 也没有数据：%q", message)
+	}
+}
+
+// 主查询是真的失败（验证码/超时），只是兜底站点碰巧没数据：不能标成「暂无数据」，
+// 否则会把系统故障伪装成「航司还没收运」。
+func TestQueryKeepsErrorWhenPrimaryReallyFailed(t *testing.T) {
+	primary := &fakeAdapter{err: adapters.Errorf("验证码连续 8 次未通过")}
+	hub := &fakeAdapter{err: adapters.NoDataf("AWBHub 没有 %s 的追踪数据", "235-99369001")}
+
+	results := newFallbackQueryer(primary, hub, true).Query(context.Background(), "235-99369001")
+	if results[0].OK || results[0].NoData {
+		t.Fatalf("主查询失败不应标成暂无数据：%+v", results[0])
+	}
+}
+
 func TestQueryUnknownPrefixUsesAWBHub(t *testing.T) {
 	hub := &fakeAdapter{result: &adapters.FetchResult{
 		URL:     "https://awbhub.com/zh-cn/track/999-12345678",

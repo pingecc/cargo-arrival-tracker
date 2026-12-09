@@ -24,7 +24,10 @@ type Result struct {
 	FetchedAt     string  `json:"fetched_at"`
 	OK            bool    `json:"ok"`
 	Error         *string `json:"error"`
-	DurationMs    *int    `json:"duration_ms"`
+	// NoData 航司系统里没有这票的数据（未收运/单号有误/已作废），不是查询失败。
+	// 工作台据此把结果标成「暂无数据」，与真正的异常区分开。
+	NoData     bool `json:"no_data,omitempty"`
+	DurationMs *int `json:"duration_ms"`
 	RawExcerpt    *string `json:"raw_excerpt"`
 	// Milestones 运输节点明细（仅东航 112 / 南航 784 提供，其他航司为 null）。
 	Milestones []map[string]any `json:"milestones,omitempty"`

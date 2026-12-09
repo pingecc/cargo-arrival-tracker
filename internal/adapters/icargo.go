@@ -264,7 +264,7 @@ func (a *ICargoAdapter) Fetch(ctx context.Context, rule *rules.Rule, awb string)
 		}
 	}
 	if len(shipments) == 0 {
-		return nil, Errorf("%s未查询到运单 %s 的追踪信息", label, number)
+		return nil, NoDataf("%s未查询到运单 %s 的追踪信息", label, number)
 	}
 	shipment, ok := shipments[0].(map[string]any)
 	if !ok {

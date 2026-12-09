@@ -418,7 +418,7 @@ func (a *PALAdapter) Fetch(ctx context.Context, rule *rules.Rule, awb string) (*
 	}
 	records := palBuildRecords(payload)
 	if len(records) == 0 {
-		return nil, Errorf("菲律宾航空未查询到运单 %s-%s 的轨迹（可能尚未收运或单号有误）", prefix, serial)
+		return nil, NoDataf("菲律宾航空未查询到运单 %s-%s 的轨迹（可能尚未收运或单号有误）", prefix, serial)
 	}
 
 	debug, _ := json.Marshal(payload)

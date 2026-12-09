@@ -106,6 +106,7 @@ export const FILTERS = [
   ['landed', '已落地'],
   ['split', '分批'],
   ['error', '异常'],
+  ['no_data', '暂无数据'],
   ['paused', '已暂停'],
 ]
 
@@ -123,6 +124,38 @@ export function statusTone(value) {
   if (green.some((word) => lower.includes(word))) return 'green'
   if (red.some((word) => lower.includes(word))) return 'red'
   return 'blue'
+}
+
+/**
+ * 「结果」列的口径：正常 / 暂无数据 / 异常。
+ *
+ * 「暂无数据」= 航司系统里查不到这票（还没收运、还没录入、单号有误或已作废），
+ * 属于正常业务状态；「异常」才是查询本身失败（超时、风控、验证码、页面改版）。
+ * 以前两种情况都显示「异常」，单证员没法判断该不该人工处理，所以分开。
+ *
+ * @param {object} item 提单或实时查询的一票汇总
+ * @returns {{kind: string, label: string, tone: string, hint: string}}
+ */
+export function resultMeta(item) {
+  const error = String(item?.last_error ?? '').trim()
+  if (!error) {
+    return { kind: 'ok', label: '正常', tone: 'green', hint: '最近一次查询拿到了航司数据。' }
+  }
+  if (String(item?.last_error_kind ?? '').trim() === 'no_data') {
+    return {
+      kind: 'no_data',
+      label: '暂无数据',
+      tone: 'muted',
+      hint: '航司系统里还没有这票的数据（通常还没收运/还没录入，或单号有误），这不是查询失败；' +
+        '后端会按轮询间隔自动重查，出数据后会自动变成正常。',
+    }
+  }
+  return {
+    kind: 'error',
+    label: '异常',
+    tone: 'red',
+    hint: '最近一次查询失败（超时、风控、验证码或页面改版等），需要人工处理；点行可看具体原因。',
+  }
 }
 
 /** 落地类型色调。 */
@@ -324,7 +357,8 @@ function queryHintText(records) {
  * - 最新落地：所有记录都实际落地才算「实际」，否则取最晚的已知落地时间（预计/计划）；
  * - 分批：≥2 条成功记录且带批次号；
  * - 件数：成功记录的件数合计；
- * - 结果：有失败记录就是异常，原因取第一条失败信息。
+ * - 结果：有失败记录就是失败；全部失败都是「航司暂无数据」(no_data) 时标成暂无数据，
+ *   否则标成异常（原因取第一条失败信息）。
  *
  * 页面表格、导出 Excel 都用这一份结果，所以两处永远一致。
  *
@@ -354,6 +388,8 @@ function summarizeQueryTicket(group) {
   const records = group.records
   let okCount = 0
   let failCount = 0
+  // 失败的记录里有多少条是「航司暂无数据」：全部都是才算「暂无数据」，否则按异常。
+  let failNoDataCount = 0
   let airlineCode = ''
   let airlineName = ''
   let status = ''
@@ -376,6 +412,7 @@ function summarizeQueryTicket(group) {
   for (const record of records) {
     if (record.ok === false) {
       failCount += 1
+      if (record.no_data === true) failNoDataCount += 1
       if (!error) error = queryText(record.error) || '查询失败'
       continue
     }
@@ -435,6 +472,11 @@ function summarizeQueryTicket(group) {
     departure_time: departureTime,
     last_checked_at: lastCheckedAt,
     last_error: ok ? '' : error,
+    // 只有「一条都没查到、而且都是航司说没有这票」才算暂无数据；
+    // 有任一批查到数据、或任一条是超时/风控这类失败，都按异常处理。
+    last_error_kind: ok
+      ? ''
+      : (okCount === 0 && failNoDataCount > 0 && failNoDataCount === failCount ? 'no_data' : 'error'),
     note: '',
     source_url: sourceURL,
     ok,

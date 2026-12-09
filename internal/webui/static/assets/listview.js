@@ -5,7 +5,7 @@
 // 勾选列只有工作台有，由 dashboard.js 自己拼在行首。
 
 import { esc, tag } from './core.js'
-import { flightInfo, kind, kindTone, pieces, statusTone, text } from './format.js'
+import { flightInfo, kind, kindTone, pieces, resultMeta, statusTone, text } from './format.js'
 
 /**
  * 列表列定义（列序、表头、列宽）。
@@ -74,7 +74,8 @@ function arrivalCellHtml(item) {
  * （可选 awb_hint 用来在提单号的悬停提示里补一句明细）。
  */
 export function listCellsHtml(item) {
-  const failed = Boolean(item.last_error)
+  const result = resultMeta(item)
+  const failed = result.kind === 'error'
   const status = text(item.status, '—')
   const statusCell = status === '—'
     ? '<span class="faint">—</span>'
@@ -103,17 +104,26 @@ export function listCellsHtml(item) {
   const stopReason = text(item.stop_reason, '')
   const noteText = note || (stopReason ? '自动停止' : '—')
   const noteTitle = note || stopReason || ''
-  const resultCell = failed ? tag('异常', 'red') : tag('正常', 'green')
+  const resultCell = tag(result.label, result.tone)
+  const resultTitle = [result.label + (item.last_error ? '：' + text(item.last_error, '') : ''), result.hint]
+    .filter(Boolean)
+    .join('\n')
   const hint = flight.hint || text(item.awb_hint, '')
   const awbTitle = `点击复制提单号 ${item.awb}${hint ? ` · ${hint}` : ''}`
   // 正在查询（手动刷新/定时任务）：行内给个转圈，不然点了刷新列表看不出任何变化。
   const checkingDot = item.checking
     ? '<span class="checking-dot" title="正在查询航司"><span class="spinner" role="status" aria-label="正在查询航司"></span></span>'
     : ''
+  // 提单号后面的小圆点：红点=查询失败，灰点=航司暂无数据（不是故障）。
+  const resultDot = result.kind === 'error'
+    ? '<span class="err-dot" title="最近一次查询失败（异常）"></span>'
+    : result.kind === 'no_data'
+      ? '<span class="err-dot is-muted" title="航司端暂无这票数据（不是查询失败）"></span>'
+      : ''
 
   return `<td><span class="awb-cell"><span class="awb" data-action="copy-awb" data-awb="${esc(item.awb)}"
       title="${esc(awbTitle)}" role="button" tabindex="-1">${esc(item.awb)}</span>
-    ${failed ? '<span class="err-dot" title="最近一次查询失败"></span>' : ''}
+    ${resultDot}
     ${checkingDot}</span></td>
   <td title="${esc(text(item.airline_name, ''))}">${esc(text(item.airline_name, '—'))}</td>
   <td>${flightCell}</td>
@@ -126,6 +136,6 @@ export function listCellsHtml(item) {
   <td>${arrivalCellHtml(item)}</td>
   <td>${kindCell}</td>
   <td class="cell-muted" title="${esc(text(item.last_checked_at, ''))}">${esc(text(item.last_checked_at, '—'))}</td>
-  <td title="${esc(text(item.last_error, ''))}">${resultCell}</td>
+  <td title="${esc(resultTitle)}">${resultCell}</td>
   <td class="cell-muted" title="${esc(noteTitle)}">${esc(noteText)}</td>`
 }

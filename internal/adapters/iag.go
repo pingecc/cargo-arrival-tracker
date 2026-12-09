@@ -245,7 +245,7 @@ func (a *IAGCargoAdapter) Fetch(ctx context.Context, rule *rules.Rule, awb strin
 	}
 	switch {
 	case status == 404:
-		return nil, Errorf("IAG Cargo 未查询到运单 %s 的追踪信息", number)
+		return nil, NoDataf("IAG Cargo 未查询到运单 %s 的追踪信息", number)
 	case status == 400:
 		return nil, Errorf("IAG Cargo 认为运单号格式有误：%s（%s）", number, text)
 	case status != 200 || payload == nil:

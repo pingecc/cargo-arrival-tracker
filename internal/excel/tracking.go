@@ -73,7 +73,9 @@ type TrackingMeta struct {
 	// Untracked 实时查询导出里还没加入跟踪的票数；为 0 时说明表不显示这一行。
 	Untracked int
 	Split     int
-	Error     int
+	// NoData 航司端暂无数据的票数（不是查询失败）；为 0 时说明表不显示这一行。
+	NoData int
+	Error  int
 }
 
 const (
@@ -454,6 +456,11 @@ func writeTrackingSummary(workbook *excelize.File, meta TrackingMeta) error {
 	}
 	notes = append(notes,
 		summaryNote{"分批", strconv.Itoa(meta.Split)},
+	)
+	if meta.NoData > 0 {
+		notes = append(notes, summaryNote{"暂无数据", strconv.Itoa(meta.NoData) + "（航司端还没有这票数据，不是查询失败）"})
+	}
+	notes = append(notes,
 		summaryNote{"异常", strconv.Itoa(meta.Error)},
 		summaryNote{"落地时间", "取航司轨迹页面中最后一个航段的目的站到达时间；页面显示为当地时间。"},
 		summaryNote{"数据来源", "结果来自各航司公开追踪页面，仅供关务参考，请以航司官方数据为准。"},

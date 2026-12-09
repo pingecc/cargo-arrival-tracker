@@ -90,11 +90,21 @@ func trackingFilterLabel(filter string) string {
 		return "分批"
 	case "error":
 		return "异常"
+	case "no_data":
+		return "暂无数据"
 	case "paused":
 		return "已暂停"
 	default:
 		return "全部"
 	}
+}
+
+// trackingNoData 最近一次失败是不是「航司暂无数据」（不是查询失败）。
+func trackingNoData(item workbench.Shipment) bool {
+	if item.LastErrorKind == nil {
+		return false
+	}
+	return strings.EqualFold(strings.TrimSpace(*item.LastErrorKind), workbench.FailureKindNoData)
 }
 
 // buildTrackingRows 把工作台提单整理成导出行，同时累加导出说明里的统计。
@@ -129,6 +139,8 @@ func buildTrackingRows(items []workbench.Shipment, meta *excel.TrackingMeta) []e
 		row.PlannedArrival = trackingArrivalOf(item, "计划")
 		if row.OK {
 			row.Result = "正常"
+		} else if trackingNoData(item) {
+			row.Result = "暂无数据：" + strings.TrimSpace(*item.LastError)
 		} else {
 			row.Result = "异常：" + strings.TrimSpace(*item.LastError)
 		}
@@ -145,7 +157,11 @@ func buildTrackingRows(items []workbench.Shipment, meta *excel.TrackingMeta) []e
 				meta.Split++
 			}
 			if !row.OK {
-				meta.Error++
+				if trackingNoData(item) {
+					meta.NoData++
+				} else {
+					meta.Error++
+				}
 			}
 		}
 	}

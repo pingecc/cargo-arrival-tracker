@@ -109,7 +109,7 @@ func parseWestJetHTML(pageHTML string) ([]map[string]any, error) {
 	hasGrid := document.Find(`[id$="gvBkAcInfo"]`).Length() > 0
 	if !hasGrid {
 		if noRecords {
-			return nil, Errorf("WestJet 未查询到该运单（No Records Found）")
+			return nil, NoDataf("WestJet 未查询到该运单（No Records Found）")
 		}
 		return nil, nil
 	}
@@ -194,7 +194,7 @@ func parseWestJetHTML(pageHTML string) ([]map[string]any, error) {
 
 	if len(booked) == 0 && len(arrivals) == 0 {
 		if noRecords {
-			return nil, Errorf("WestJet 未查询到该运单（No Records Found）")
+			return nil, NoDataf("WestJet 未查询到该运单（No Records Found）")
 		}
 		return nil, nil
 	}
@@ -332,7 +332,7 @@ func (a *WestJetAdapter) Fetch(ctx context.Context, rule *rules.Rule, awb string
 		return nil, err
 	}
 	if len(records) == 0 {
-		return nil, Errorf("WestJet 未查询到运单 %s 的追踪信息", number)
+		return nil, NoDataf("WestJet 未查询到运单 %s 的追踪信息", number)
 	}
 
 	page := response.text

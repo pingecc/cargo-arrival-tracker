@@ -153,7 +153,7 @@ func (a *AirCanadaAdapter) Fetch(ctx context.Context, rule *rules.Rule, awb stri
 		fallback, fallbackErr := acGuestStations(ctx, awb, resolveProxy(request))
 		if fallbackErr == nil {
 			if len(fallback) == 0 {
-				return nil, Errorf("站方未查询到运单 %s 的追踪信息", awb)
+				return nil, NoDataf("站方未查询到运单 %s 的追踪信息", awb)
 			}
 			records = acRecordsFromStations(fallback)
 			if len(records) > 0 {

@@ -321,6 +321,7 @@ function exportPayload(tickets) {
     source_url: ticket.source_url,
     ok: ticket.ok,
     error: ticket.last_error,
+    last_error_kind: ticket.last_error_kind,
   }))
 }
 

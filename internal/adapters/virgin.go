@@ -449,7 +449,7 @@ func (a *VirginAdapter) searchOrder(
 	parseErr := json.Unmarshal([]byte(response.text), &parsed)
 
 	if response.status == 404 || virginNoRecordError(parsed.Errors) {
-		return nil, Errorf("%s", virginNoRecordMessage)
+		return nil, NoDataf("%s", virginNoRecordMessage)
 	}
 	if response.status >= 400 {
 		return nil, Errorf("维珍运单检索返回 HTTP %d：%s", response.status,
@@ -461,7 +461,7 @@ func (a *VirginAdapter) searchOrder(
 	// 同一运单可能同时挂着「确认单」和「取消/作废单」，优先取有有效条目的那个
 	order := virginPickOrder(parsed.Data.Order)
 	if order == nil {
-		return nil, Errorf("%s", virginNoRecordMessage)
+		return nil, NoDataf("%s", virginNoRecordMessage)
 	}
 	return order, nil
 }

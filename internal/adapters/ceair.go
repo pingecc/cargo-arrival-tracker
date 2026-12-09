@@ -172,7 +172,7 @@ func (a *CEAIRAdapter) Fetch(ctx context.Context, rule *rules.Rule, awb string) 
 		// 4. 里程碑解析
 		milestones := parseCEAIRMilestones(response)
 		if len(milestones) == 0 {
-			return nil, Errorf("东航未查询到运单 %s 的追踪信息（请核对单号，或稍后重试）", prefix+"-"+serial)
+			return nil, NoDataf("东航未查询到运单 %s 的追踪信息（请核对单号，或稍后重试）", prefix+"-"+serial)
 		}
 		records := buildCEAIRRecords(milestones, parseCEAIRSummary(response))
 		debug, _ := json.Marshal(records)

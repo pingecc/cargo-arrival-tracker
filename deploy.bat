@@ -11,6 +11,7 @@ REM    deploy.bat -Message ".."  custom git commit message (auto-commit is on)
 REM    deploy.bat -NoCommit      skip the automatic git commit
 REM    deploy.bat -Rollback      roll back to latest backup
 REM    deploy.bat -ListBackups   list backups on server
+REM    deploy.bat -KeepBackups 5 keep only the latest 5 backups (default 2, 0 = keep all)
 REM    deploy.bat -SetupSsh      one-time ssh key setup
 REM    deploy.bat -CleanStray    clean stray binaries on server
 REM

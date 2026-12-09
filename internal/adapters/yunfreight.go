@@ -235,12 +235,12 @@ func (a *YunFreightAdapter) Fetch(ctx context.Context, rule *rules.Rule, awb str
 		}
 	}
 	if item == nil {
-		return nil, Errorf("YunFreight 未查询到运单 %s 的追踪信息", number)
+		return nil, NoDataf("YunFreight 未查询到运单 %s 的追踪信息", number)
 	}
 
 	records := buildYunFreightRecords(item, time.Now())
 	if len(records) == 0 {
-		return nil, Errorf("YunFreight 未查询到运单 %s 的追踪信息", number)
+		return nil, NoDataf("YunFreight 未查询到运单 %s 的追踪信息", number)
 	}
 
 	debug, _ := json.Marshal(item)

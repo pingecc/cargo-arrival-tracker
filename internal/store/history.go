@@ -35,6 +35,7 @@ CREATE TABLE IF NOT EXISTS results (
     source_url TEXT,
     fetched_at TEXT NOT NULL,
     ok INTEGER NOT NULL DEFAULT 0,
+    no_data INTEGER NOT NULL DEFAULT 0,
     error TEXT,
     duration_ms INTEGER,
     raw_excerpt TEXT
@@ -51,6 +52,8 @@ var migrations = []struct {
 	{"batch_label", "TEXT"},
 	{"pieces", "INTEGER"},
 	{"arrival_kind", "TEXT"},
+	// no_data 区分「航司暂无数据」与真正的查询失败。
+	{"no_data", "INTEGER NOT NULL DEFAULT 0"},
 }
 
 // History 查询历史。
@@ -156,8 +159,8 @@ func (h *History) Save(results []model.Result, batchID *string) error {
 	statement, err := h.db.Prepare(`INSERT INTO results (
 		batch_id, seq, raw_input, awb, batch_label, airline_code, airline_name, flight_no,
 		origin, destination, pieces, departure_time, arrival_time, arrival_kind, status,
-		source_url, fetched_at, ok, error, duration_ms, raw_excerpt
-	) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+		source_url, fetched_at, ok, no_data, error, duration_ms, raw_excerpt
+	) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
 	if err != nil {
 		return fmt.Errorf("准备写入历史失败：%w", err)
 	}
@@ -183,6 +186,7 @@ func (h *History) Save(results []model.Result, batchID *string) error {
 			nullStringPtr(result.SourceURL),
 			result.FetchedAt,
 			boolToInt(result.OK),
+			boolToInt(result.NoData),
 			nullStringPtr(result.Error),
 			nullIntPtr(result.DurationMs),
 			nullStringPtr(result.RawExcerpt),
@@ -204,7 +208,7 @@ func (h *History) List(limit int, awbNumber string) ([]map[string]any, error) {
 
 	statement := `SELECT id, batch_id, seq, raw_input, awb, batch_label, airline_code,
 		airline_name, flight_no, origin, destination, pieces, departure_time, arrival_time,
-		arrival_kind, status, source_url, fetched_at, ok, error, duration_ms, raw_excerpt
+		arrival_kind, status, source_url, fetched_at, ok, no_data, error, duration_ms, raw_excerpt
 		FROM results`
 	args := make([]any, 0, 2)
 	if strings.TrimSpace(awbNumber) != "" {
@@ -242,6 +246,7 @@ func (h *History) List(limit int, awbNumber string) ([]map[string]any, error) {
 			sourceURL     sql.NullString
 			fetchedAt     string
 			ok            int64
+			noData        int64
 			errorText     sql.NullString
 			durationMs    sql.NullInt64
 			rawExcerpt    sql.NullString
@@ -249,7 +254,7 @@ func (h *History) List(limit int, awbNumber string) ([]map[string]any, error) {
 		if err := rows.Scan(
 			&id, &batchID, &seq, &rawInput, &awbValue, &batchLabel, &airlineCode,
 			&airlineName, &flightNo, &origin, &destination, &pieces, &departureTime,
-			&arrivalTime, &arrivalKind, &status, &sourceURL, &fetchedAt, &ok,
+			&arrivalTime, &arrivalKind, &status, &sourceURL, &fetchedAt, &ok, &noData,
 			&errorText, &durationMs, &rawExcerpt,
 		); err != nil {
 			return nil, fmt.Errorf("读取历史失败：%w", err)
@@ -274,6 +279,7 @@ func (h *History) List(limit int, awbNumber string) ([]map[string]any, error) {
 			"source_url":     nilableString(sourceURL),
 			"fetched_at":     fetchedAt,
 			"ok":             ok != 0,
+			"no_data":        noData != 0,
 			"error":          nilableString(errorText),
 			"duration_ms":    nilableInt(durationMs),
 			"raw_excerpt":    nilableString(rawExcerpt),

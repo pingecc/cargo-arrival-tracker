@@ -564,8 +564,8 @@ func TestVirginFetchNoRecord(t *testing.T) {
 	if err == nil {
 		t.Fatal("查无此单应返回错误")
 	}
-	if !IsAdapterError(err) {
-		t.Errorf("应为可预期错误，实际：%T", err)
+	if !IsNoData(err) {
+		t.Errorf("查无此单应标记为「航司暂无数据」，实际：%T", err)
 	}
 	if !strings.Contains(err.Error(), "未查询到该运单的轨迹（维珍返回无记录）") {
 		t.Errorf("错误文案 = %q", err.Error())

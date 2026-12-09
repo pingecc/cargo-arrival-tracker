@@ -39,6 +39,7 @@ CREATE TABLE IF NOT EXISTS workbench_shipments (
     last_success_at TEXT,
     next_check_at TEXT,
     last_error TEXT,
+    last_error_kind TEXT,
     failure_count INTEGER NOT NULL DEFAULT 0,
     airline_code TEXT,
     airline_name TEXT,
@@ -146,7 +147,7 @@ CREATE TABLE IF NOT EXISTS workbench_tracking_settings (
 `
 
 const shipmentColumns = `awb, note, source, enabled, poll_interval_minutes, created_at, updated_at,
-    last_checked_at, last_success_at, next_check_at, last_error, failure_count,
+    last_checked_at, last_success_at, next_check_at, last_error, last_error_kind, failure_count,
     airline_code, airline_name, status, arrival_time, arrival_kind, pieces,
     batch_count, is_split, landed, source_url, last_notified_at, stopped_at, stop_reason, auto_stop_off`
 
@@ -212,6 +213,8 @@ var shipmentMigrations = []struct {
 	{"stopped_at", "TEXT"},
 	{"stop_reason", "TEXT"},
 	{"auto_stop_off", "INTEGER NOT NULL DEFAULT 0"},
+	// last_error_kind 区分「航司暂无数据」(no_data) 与真正的查询失败 (error/NULL)。
+	{"last_error_kind", "TEXT"},
 }
 
 // migrate 给旧版本数据库补新增列，避免升级后读工作台报错。
@@ -676,20 +679,27 @@ func (s *Store) ApplySuccess(awb string, results []model.Result, now string) (Ou
 	}
 
 	lastError := any(nil)
+	lastErrorKind := any(nil)
 	if summary.failCount > 0 {
 		lastError = fmt.Sprintf("%d/%d 批失败：%s", summary.failCount, len(results), summary.firstError)
+		lastErrorKind = FailureKindError
+		// 只有「一条都没查到、且失败全是航司说没有这票」才算暂无数据；
+		// 查到过任一批次、或任一失败是超时/风控这类，都按查询失败处理。
+		if summary.okCount == 0 && summary.failError == 0 && summary.failNoData > 0 {
+			lastErrorKind = FailureKindNoData
+		}
 	}
 	next := s.NextCheck(now, interval, 0)
 	_, err = tx.Exec(`UPDATE workbench_shipments SET
         airline_code = ?, airline_name = ?, status = ?, arrival_time = ?, arrival_kind = ?,
         pieces = ?, batch_count = ?, is_split = ?, landed = ?, source_url = ?,
-        last_checked_at = ?, last_success_at = ?, last_error = ?, failure_count = 0,
-        next_check_at = ?, last_fingerprint = ?, updated_at = ?
+        last_checked_at = ?, last_success_at = ?, last_error = ?, last_error_kind = ?,
+        failure_count = 0, next_check_at = ?, last_fingerprint = ?, updated_at = ?
         WHERE awb = ?`,
 		nullText(summary.airlineCode), nullText(summary.airlineName), nullText(summary.status),
 		nullText(summary.arrivalTime), nullText(summary.arrivalKind), nullIntPtr(summary.pieces),
 		summary.okCount, boolToInt(summary.isSplit), boolToInt(summary.landed), nullText(summary.sourceURL),
-		now, now, lastError, next, fingerprint, now, awb)
+		now, now, lastError, lastErrorKind, next, fingerprint, now, awb)
 	if err != nil {
 		return outcome, fmt.Errorf("更新跟踪失败：%w", err)
 	}
@@ -719,7 +729,11 @@ func (s *Store) ApplySuccess(awb string, results []model.Result, now string) (Ou
 }
 
 // RecordFailure 记录一次失败检查，保留上一次成功批次。
-func (s *Store) RecordFailure(awb, message, now string) error {
+//
+// kind 区分「航司暂无数据」(FailureKindNoData) 与真正的查询失败 (FailureKindError)：
+// 前者是正常业务状态（未收运/单号有误），列表里显示「暂无数据」，不当作故障。
+func (s *Store) RecordFailure(awb, message, kind, now string) error {
+	kind = NormalizeFailureKind(kind)
 	var failures, interval int
 	err := s.db.QueryRow(`SELECT failure_count, poll_interval_minutes FROM workbench_shipments WHERE awb = ?`, awb).
 		Scan(&failures, &interval)
@@ -732,8 +746,9 @@ func (s *Store) RecordFailure(awb, message, now string) error {
 	failures++
 	next := s.NextCheck(now, interval, failures)
 	_, err = s.db.Exec(`UPDATE workbench_shipments SET
-        last_checked_at = ?, last_error = ?, failure_count = ?, next_check_at = ?, updated_at = ?
-        WHERE awb = ?`, now, message, failures, next, now, awb)
+        last_checked_at = ?, last_error = ?, last_error_kind = ?, failure_count = ?,
+        next_check_at = ?, updated_at = ?
+        WHERE awb = ?`, now, message, kind, failures, next, now, awb)
 	if err != nil {
 		return fmt.Errorf("记录检查失败：%w", err)
 	}
@@ -821,11 +836,15 @@ func (s *Store) Counts(now string) (Counts, error) {
         COALESCE(SUM(CASE WHEN enabled = 1 AND landed = 0 THEN 1 ELSE 0 END), 0),
         COALESCE(SUM(CASE WHEN landed = 1 THEN 1 ELSE 0 END), 0),
         COALESCE(SUM(CASE WHEN is_split = 1 THEN 1 ELSE 0 END), 0),
-        COALESCE(SUM(CASE WHEN last_error IS NOT NULL AND last_error <> '' THEN 1 ELSE 0 END), 0),
+        COALESCE(SUM(CASE WHEN last_error IS NOT NULL AND last_error <> ''
+            AND COALESCE(last_error_kind, 'error') = 'error' THEN 1 ELSE 0 END), 0),
+        COALESCE(SUM(CASE WHEN last_error IS NOT NULL AND last_error <> ''
+            AND last_error_kind = 'no_data' THEN 1 ELSE 0 END), 0),
         COALESCE(SUM(CASE WHEN enabled = 0 THEN 1 ELSE 0 END), 0),
         COALESCE(SUM(CASE WHEN landed = 1 AND substr(COALESCE(arrival_time, ''), 1, 10) = ? THEN 1 ELSE 0 END), 0)
         FROM workbench_shipments`, today).
-		Scan(&counts.Total, &counts.Active, &counts.Landed, &counts.Split, &counts.Error, &counts.Paused, &counts.TodayLanded)
+		Scan(&counts.Total, &counts.Active, &counts.Landed, &counts.Split, &counts.Error, &counts.NoData,
+			&counts.Paused, &counts.TodayLanded)
 	if err != nil {
 		return counts, fmt.Errorf("统计工作台失败：%w", err)
 	}
@@ -1328,6 +1347,7 @@ func scanShipment(scanner interface{ Scan(dest ...any) error }) (*Shipment, erro
 		lastSuccess  sql.NullString
 		nextCheck    sql.NullString
 		lastError    sql.NullString
+		lastErrKind  sql.NullString
 		airlineCode  sql.NullString
 		airlineName  sql.NullString
 		status       sql.NullString
@@ -1344,7 +1364,7 @@ func scanShipment(scanner interface{ Scan(dest ...any) error }) (*Shipment, erro
 	)
 	err := scanner.Scan(
 		&item.AWB, &note, &item.Source, &enabled, &item.PollIntervalMinutes, &item.CreatedAt, &item.UpdatedAt,
-		&lastChecked, &lastSuccess, &nextCheck, &lastError, &item.FailureCount,
+		&lastChecked, &lastSuccess, &nextCheck, &lastError, &lastErrKind, &item.FailureCount,
 		&airlineCode, &airlineName, &status, &arrivalTime, &arrivalKind, &pieces,
 		&item.BatchCount, &isSplit, &landed, &sourceURL, &lastNotified, &stoppedAt, &stopReason, &autoStopOff,
 	)
@@ -1357,6 +1377,7 @@ func scanShipment(scanner interface{ Scan(dest ...any) error }) (*Shipment, erro
 	item.LastSuccessAt = nullableString(lastSuccess)
 	item.NextCheckAt = nullableString(nextCheck)
 	item.LastError = nullableString(lastError)
+	item.LastErrorKind = nullableString(lastErrKind)
 	item.AirlineCode = nullableString(airlineCode)
 	item.AirlineName = nullableString(airlineName)
 	item.Status = nullableString(status)
@@ -1521,7 +1542,9 @@ func buildWhere(filter ListFilter) (string, []any) {
 	case "split":
 		conditions = append(conditions, "is_split = 1")
 	case "error":
-		conditions = append(conditions, "last_error IS NOT NULL AND last_error <> ''")
+		conditions = append(conditions, "last_error IS NOT NULL AND last_error <> '' AND COALESCE(last_error_kind, 'error') = 'error'")
+	case "no_data":
+		conditions = append(conditions, "last_error IS NOT NULL AND last_error <> '' AND last_error_kind = 'no_data'")
 	case "paused":
 		conditions = append(conditions, "enabled = 0")
 	}
@@ -1618,6 +1641,10 @@ func enqueueNotifications(tx *sql.Tx, awb, event, fingerprint, now string) (int,
 type resultSummary struct {
 	okCount     int
 	failCount   int
+	// failNoData / failError 把失败再分一层：只有全部失败都是「航司暂无数据」时，
+	// 这票才算「暂无数据」，否则按查询失败处理。
+	failNoData  int
+	failError   int
 	airlineCode string
 	airlineName string
 	status      string
@@ -1642,6 +1669,11 @@ func summarizeResults(results []model.Result) resultSummary {
 	for _, result := range results {
 		if !result.OK {
 			summary.failCount++
+			if result.NoData {
+				summary.failNoData++
+			} else {
+				summary.failError++
+			}
 			if summary.firstError == "" {
 				summary.firstError = textOf(result.Error)
 			}

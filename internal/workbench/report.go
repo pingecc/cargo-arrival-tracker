@@ -42,6 +42,8 @@ type ReportedRecord struct {
 type ExternalReport struct {
 	OK      bool             `json:"ok"`
 	Error   string           `json:"error"`
+	// FailureKind 失败性质：no_data 表示「航司页面显示没有这票」，其余按查询失败。
+	FailureKind string       `json:"failure_kind"`
 	Records []ReportedRecord `json:"records"`
 
 	// SourceURL 结果来源页面（点开可核对）。
@@ -93,7 +95,7 @@ func (s *Service) ReportExternal(awbNumber string, report ExternalReport) (*Exte
 		if message == "" {
 			message = "浏览器插件查询失败"
 		}
-		if err := s.store.RecordFailure(canonical, message, now); err != nil {
+		if err := s.store.RecordFailure(canonical, message, NormalizeFailureKind(report.FailureKind), now); err != nil {
 			return nil, err
 		}
 		return outcome, nil

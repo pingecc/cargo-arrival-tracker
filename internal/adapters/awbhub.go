@@ -99,7 +99,7 @@ func (a *AWBHubAdapter) Fetch(ctx context.Context, rule *rules.Rule, awbNumber s
 		return nil, err
 	}
 	if !found {
-		return nil, Errorf("AWBHub 没有 %s 的追踪数据", awbNumber)
+		return nil, NoDataf("AWBHub 没有 %s 的追踪数据", awbNumber)
 	}
 	if len(records) == 0 {
 		return nil, Errorf("AWBHub 页面没有解析到航班段")

@@ -7,7 +7,7 @@ import {
 import {
   batchTitle, clampPage, downloadFileName, FILTERS, filterLabel, formatBytes,
   kind, kindTone, notificationLine, pageCount, pagerSummary, parseAWBs, pieces,
-  splitMail, text, timeNow, visiblePages,
+  resultMeta, splitMail, text, timeNow, visiblePages,
 } from './format.js'
 import { LIST_COLUMNS, listCellsHtml, listHeadCellsHtml } from './listview.js'
 
@@ -28,6 +28,19 @@ function kpiHtml({ filter, label, hint, value, iconName, tone = 'blue', clickabl
   return `<button type="button" class="kpi${active ? ' active' : ''}" data-action="kpi-filter"
     data-filter="${esc(filter)}" data-kpi="${esc(filter)}" title="${esc(hint)}"
     aria-pressed="${active}">${inner}</button>`
+}
+
+// 筛选提示：选中「异常 / 暂无数据」时直接把两个口径讲清楚，
+// 避免单证员把「航司还没这票的数据」当成系统故障去排查。
+function filterTipText() {
+  if (state.filter === 'no_data') {
+    return '「暂无数据」= 航司系统里还查不到这票（多为还没收运/还没录入，或单号有误），不是系统故障；' +
+      '后端会按轮询间隔自动重查，航司有数据后会自动变成正常。'
+  }
+  if (state.filter === 'error') {
+    return '「异常」= 查询本身失败（超时、风控、验证码、页面改版），需要人工处理；点行可看具体原因后重试。'
+  }
+  return '点行查看详情 · 勾选后可批量清除 · 右键可复制 / 刷新 / 暂停 / 删除'
 }
 
 function chipsHtml() {
@@ -244,6 +257,7 @@ function syncKpi() {
     today: counts.today_landed,
     split: counts.split,
     error: counts.error,
+    no_data: counts.no_data,
     paused: counts.paused,
   })) {
     const node = document.querySelector(`[data-kpi="${key}"] .kpi-value`)
@@ -262,6 +276,8 @@ function syncFilterChips() {
     node.classList.toggle('active', active)
     node.setAttribute('aria-pressed', String(active))
   }
+  const tip = $('#filter-tip')
+  if (tip) tip.textContent = filterTipText()
 }
 
 function syncSearch() {
@@ -732,6 +748,21 @@ function refreshNoteHtml(shipment) {
   return `<div class="detail-note${failed ? ' is-error' : ''}">${mark}<span>${esc(note)}</span></div>`
 }
 
+// 抽屉里解释「最近一次查询为什么没数据」：
+// 暂无数据（航司端没有这票，不是故障，等自动重查）与异常（查询失败，需人工处理）分开显示。
+function resultNoteHtml(shipment) {
+  const meta = resultMeta(shipment)
+  if (meta.kind === 'ok') return ''
+  const failed = meta.kind === 'error'
+  const detail = text(shipment.last_error, '')
+  const next = text(shipment.next_check_at, '')
+  const lines = [esc(meta.hint)]
+  if (detail) lines.push(`航司返回：${esc(detail)}`)
+  if (!failed && next) lines.push(`下次自动查询：${esc(next)}`)
+  return `<div class="detail-note${failed ? ' is-error' : ' is-info'}">${icon(failed ? 'alert' : 'clock')}
+    <span><strong>${esc(meta.label)}</strong>：${lines.join('<br>')}</span></div>`
+}
+
 function detailBodyHtml() {
   if (!state.detail) {
     if (state.detailLoading) {
@@ -766,6 +797,7 @@ function detailBodyHtml() {
       <button type="button" class="btn btn-ghost" data-action="detail-delete">删除</button>
     </div>`,
     refreshNoteHtml(shipment),
+    resultNoteHtml(shipment),
   ]
   if (source) {
     children.push(`<button type="button" class="btn btn-ghost" data-action="detail-source">${icon('external')}打开航司来源</button>`)
@@ -1322,7 +1354,8 @@ export function mount(host) {
       ${kpiHtml({ filter: 'active', label: '在跟提单', hint: '正在跟踪的提单', value: state.summary.counts.active, iconName: 'package', tone: 'dark' })}
       ${kpiHtml({ filter: 'today', label: '今日落地', hint: '今天新增的落地', value: state.summary.counts.today_landed, iconName: 'plane', tone: 'green', clickable: false })}
       ${kpiHtml({ filter: 'split', label: '分批', hint: '多批次运单', value: state.summary.counts.split, iconName: 'split', tone: 'amber' })}
-      ${kpiHtml({ filter: 'error', label: '异常', hint: '需要人工处理', value: state.summary.counts.error, iconName: 'alert', tone: 'red' })}
+      ${kpiHtml({ filter: 'error', label: '异常', hint: '查询本身失败（超时/风控/验证码/页面改版），需要人工处理', value: state.summary.counts.error, iconName: 'alert', tone: 'red' })}
+      ${kpiHtml({ filter: 'no_data', label: '暂无数据', hint: '航司系统里还没有这票的数据（多为未收运/未录入或单号有误），不是查询失败；后端会自动重查', value: state.summary.counts.no_data, iconName: 'clock', tone: 'muted' })}
       ${kpiHtml({ filter: 'paused', label: '已暂停', hint: '暂停自动轮询', value: state.summary.counts.paused, iconName: 'pause', tone: 'muted' })}
     </div>
     <div id="add-panel-slot"></div>
@@ -1361,7 +1394,7 @@ export function mount(host) {
           <span class="spacer"></span>
         </div>
         <div class="filter-hint">
-          <span>点行查看详情 · 勾选后可批量清除 · 右键可复制 / 刷新 / 暂停 / 删除</span>
+          <span id="filter-tip">${esc(filterTipText())}</span>
           <span class="spacer"></span>
           <span class="selection-inline" id="selection-inline" hidden><span>已选 <b id="selection-count">0</b> 条</span> <button type="button" class="link-btn" data-action="clear-selection">取消选择</button></span>
         </div>

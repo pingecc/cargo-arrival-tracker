@@ -130,7 +130,7 @@ func (a *CSAIRAdapter) Fetch(ctx context.Context, rule *rules.Rule, awb string) 
 		if strings.Contains(response, "您需要通过验证") {
 			return nil, Errorf("南航滑块验证时效窗口错过（sliderSeconds=%d），请稍后重试", sliderSeconds)
 		}
-		return nil, Errorf("南航未查询到运单 %s 的追踪信息（请核对单号，或稍后重试）", prefix+"-"+serial)
+		return nil, NoDataf("南航未查询到运单 %s 的追踪信息（请核对单号，或稍后重试）", prefix+"-"+serial)
 	}
 
 	record := milestoneRecord(milestones, commonStatusOf)

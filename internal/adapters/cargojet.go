@@ -373,7 +373,7 @@ func (a *CargoJetAdapter) Fetch(ctx context.Context, rule *rules.Rule, awb strin
 			sleepWithContext(ctx, time.Second)
 			continue
 		}
-		return nil, Errorf("Cargojet 未查询到运单 %s-%s 的追踪信息（可能运单号有误或该票暂无轨迹）",
+		return nil, NoDataf("Cargojet 未查询到运单 %s-%s 的追踪信息（可能运单号有误或该票暂无轨迹）",
 			prefix, serial)
 	}
 	return nil, Errorf("Cargojet 查询失败：%v", lastError)

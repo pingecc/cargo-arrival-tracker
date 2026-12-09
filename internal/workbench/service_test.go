@@ -146,3 +146,96 @@ func TestServiceAddAndCheck(t *testing.T) {
 	}
 	t.Fatal("等待后台查询超时")
 }
+
+// 「航司暂无数据」不能和查询失败混在一起：前者是正常业务状态（没收到货/单号有误），
+// 列表里要显示「暂无数据」，也不能计入「异常」统计。
+func TestServiceCheckMarksNoDataSeparately(t *testing.T) {
+	settings := &config.Settings{
+		DBPath:              filepath.Join(t.TempDir(), "workbench.db"),
+		TrackingEnabled:     false,
+		TrackingInterval:    5,
+		TrackingConcurrency: 1,
+		TrackingBatchLimit:  10,
+		CaptureEnabled:      false,
+		BaseDir:             t.TempDir(),
+	}
+	queryer := &fakeQueryer{results: []model.Result{{
+		AWB:         "112-96045143",
+		AirlineCode: "112",
+		FetchedAt:   NowText(),
+		OK:          false,
+		NoData:      true,
+		Error:       model.Str("东航未查询到运单 112-96045143 的追踪信息（请核对单号，或稍后重试）"),
+	}}}
+	service, err := New(settings, queryer, &fakeCapturer{})
+	if err != nil {
+		t.Fatalf("初始化服务失败：%v", err)
+	}
+	service.Start()
+	t.Cleanup(service.Close)
+
+	if _, err := service.Add([]string{"112-96045143"}, "", "manual", 5); err != nil {
+		t.Fatalf("新增失败：%v", err)
+	}
+
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		shipment, err := service.Get("112-96045143")
+		if err == nil && shipment != nil && shipment.LastErrorKind != nil {
+			if *shipment.LastErrorKind != FailureKindNoData {
+				t.Fatalf("失败性质 = %q，期望 %q", *shipment.LastErrorKind, FailureKindNoData)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("等待后台查询超时")
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+
+	summary, err := service.Summary()
+	if err != nil {
+		t.Fatalf("summary 失败：%v", err)
+	}
+	if summary.Counts.NoData != 1 || summary.Counts.Error != 0 {
+		t.Fatalf("统计口径不对：no_data=%d error=%d", summary.Counts.NoData, summary.Counts.Error)
+	}
+
+	noDataList, err := service.List(ListFilter{Status: "no_data"})
+	if err != nil || noDataList.Total != 1 {
+		t.Fatalf("按「暂无数据」筛选 = %+v err=%v", noDataList, err)
+	}
+	errorList, err := service.List(ListFilter{Status: "error"})
+	if err != nil || errorList.Total != 0 {
+		t.Fatalf("暂无数据不应计入异常筛选：total=%d err=%v", errorList.Total, err)
+	}
+
+	// 真正的查询失败仍然按「异常」记录。
+	queryer.results = []model.Result{{
+		AWB: "112-96045143", OK: false, FetchedAt: NowText(),
+		Error: model.Str("查询超时（120 秒），请稍后重试"),
+	}}
+	if queued, skipped := service.Refresh([]string{"112-96045143"}); queued == 0 {
+		t.Logf("立即刷新没有入队（可能上一次还在跑）：skipped=%v", skipped)
+	}
+	deadline = time.Now().Add(3 * time.Second)
+	for {
+		shipment, err := service.Get("112-96045143")
+		if err == nil && shipment != nil && shipment.LastErrorKind != nil &&
+			*shipment.LastErrorKind == FailureKindError {
+			summary, err := service.Summary()
+			if err != nil {
+				t.Fatalf("summary 失败：%v", err)
+			}
+			if summary.Counts.Error != 1 || summary.Counts.NoData != 0 {
+				t.Fatalf("失败后统计口径不对：no_data=%d error=%d",
+					summary.Counts.NoData, summary.Counts.Error)
+			}
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("等待失败重查超时")
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+}

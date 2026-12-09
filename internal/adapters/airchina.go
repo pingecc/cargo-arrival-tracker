@@ -182,7 +182,7 @@ func (a *AirChinaAdapter) Fetch(ctx context.Context, rule *rules.Rule, awb strin
 		}
 	}
 	if len(records) == 0 {
-		return nil, Errorf("未查询到该运单的轨迹（国航返回无数据）")
+		return nil, NoDataf("未查询到该运单的轨迹（国航返回无数据）")
 	}
 
 	debug := rawBody
