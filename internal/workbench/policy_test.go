@@ -1,7 +1,6 @@
 package workbench
 
 import (
-	"os"
 	"path/filepath"
 	"testing"
 
@@ -31,9 +30,8 @@ func newTestPolicyService(t *testing.T) *Service {
 	settings := testPolicySettings()
 	settings.DBPath = filepath.Join(t.TempDir(), "workbench.db")
 	settings.TrackingConcurrency = 1
-	settings.CaptureEnabled = false
 	settings.BaseDir = t.TempDir()
-	service, err := New(settings, &fakeQueryer{}, &fakeCapturer{})
+	service, err := New(settings, &fakeQueryer{})
 	if err != nil {
 		t.Fatalf("初始化服务失败：%v", err)
 	}
@@ -326,7 +324,7 @@ func TestApplyIntervalToAll(t *testing.T) {
 	}
 }
 
-// 删除提单要把批次、截图（含文件路径）、通知记录一起清掉，其它提单不受影响。
+// 删除提单要把批次、通知记录一起清掉，其它提单不受影响。
 func TestDeleteShipmentCascadesEverything(t *testing.T) {
 	store := openTestStore(t)
 	now := "2026-12-04 11:00:00"
@@ -346,13 +344,6 @@ func TestDeleteShipmentCascadesEverything(t *testing.T) {
 	}, now); err != nil {
 		t.Fatalf("写入结果失败：%v", err)
 	}
-	shotPath := filepath.Join(t.TempDir(), "shot.jpg")
-	if err := store.InsertScreenshot(Screenshot{
-		ID: "shot-1", AWB: "160-19553936", Path: shotPath,
-		ContentType: "image/jpeg", Width: 10, Height: 10, Bytes: 100, CreatedAt: now,
-	}); err != nil {
-		t.Fatalf("写入截图失败：%v", err)
-	}
 
 	countOf := func(query string, args ...any) int {
 		t.Helper()
@@ -366,14 +357,10 @@ func TestDeleteShipmentCascadesEverything(t *testing.T) {
 		t.Fatal("测试前置：应已产生通知记录")
 	}
 
-	paths, err := store.DeleteShipment("160-19553936")
-	if err != nil {
+	if err := store.DeleteShipment("160-19553936"); err != nil {
 		t.Fatalf("删除失败：%v", err)
 	}
-	if len(paths) != 1 || paths[0] != shotPath {
-		t.Fatalf("应返回截图文件路径，实际 %v", paths)
-	}
-	for _, table := range []string{"workbench_shipments", "workbench_batches", "workbench_notifications", "workbench_screenshots"} {
+	for _, table := range []string{"workbench_shipments", "workbench_batches", "workbench_notifications"} {
 		if total := countOf(`SELECT COUNT(*) FROM `+table+` WHERE awb = ?`, "160-19553936"); total != 0 {
 			t.Fatalf("%s 里还残留 %d 条记录", table, total)
 		}
@@ -381,32 +368,6 @@ func TestDeleteShipmentCascadesEverything(t *testing.T) {
 	// 其它提单的数据不能被误删
 	if got, err := store.GetShipment("160-99999999"); err != nil || got == nil {
 		t.Fatalf("其它提单被误删：%v", err)
-	}
-}
-
-// 服务层删除要把截图磁盘文件也删掉。
-func TestDeleteRemovesScreenshotFile(t *testing.T) {
-	service := newTestPolicyService(t)
-	now := NowText()
-	if _, err := service.store.InsertShipment("160-19553936", nil, "manual", 30, now); err != nil {
-		t.Fatalf("新增失败：%v", err)
-	}
-	path := filepath.Join(t.TempDir(), "shot.jpg")
-	if err := os.WriteFile(path, []byte("fake-jpeg"), 0o644); err != nil {
-		t.Fatalf("写测试文件失败：%v", err)
-	}
-	if err := service.store.InsertScreenshot(Screenshot{
-		ID: "shot-1", AWB: "160-19553936", Path: path,
-		ContentType: "image/jpeg", Width: 10, Height: 10, Bytes: 9, CreatedAt: now,
-	}); err != nil {
-		t.Fatalf("写入截图失败：%v", err)
-	}
-
-	if err := service.Delete("160-19553936"); err != nil {
-		t.Fatalf("删除失败：%v", err)
-	}
-	if _, err := os.Stat(path); !os.IsNotExist(err) {
-		t.Fatalf("截图文件应已删除，stat err = %v", err)
 	}
 }
 

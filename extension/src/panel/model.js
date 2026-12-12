@@ -32,19 +32,6 @@ export function mapBatch(raw) {
   };
 }
 
-export function mapScreenshot(raw) {
-  return {
-    id: String(raw?.id ?? ''),
-    awb: text(raw?.awb),
-    contentType: text(raw?.content_type) ?? 'image/jpeg',
-    width: num(raw?.width) ?? 0,
-    height: num(raw?.height) ?? 0,
-    bytes: num(raw?.bytes) ?? 0,
-    createdAt: text(raw?.created_at) ?? '',
-    error: text(raw?.error),
-  };
-}
-
 export function mapShipment(raw) {
   if (!raw) return null;
   return {
@@ -76,7 +63,6 @@ export function mapShipment(raw) {
     stopped: Boolean(raw.stopped_at),
     checking: Boolean(raw.checking),
     batches: (raw.batches ?? []).map(mapBatch),
-    screenshots: (raw.screenshots ?? []).map(mapScreenshot),
     notifications: (raw.notifications ?? []).map(mapNotification),
   };
 }
@@ -118,7 +104,6 @@ export function mapSummary(raw) {
       total: num(raw?.webhooks?.total) ?? 0,
       enabled: num(raw?.webhooks?.enabled) ?? 0,
     },
-    capture: raw?.capture ?? null,
   };
 }
 
@@ -147,9 +132,7 @@ export function mapNotification(raw) {
     status: text(raw?.status) ?? 'pending',
     attempts: num(raw?.attempts) ?? 0,
     error: text(raw?.error),
-    screenshotError: text(raw?.screenshot_error),
     message: text(raw?.message),
-    screenshotId: text(raw?.screenshot_id),
     createdAt: text(raw?.created_at),
     sentAt: text(raw?.sent_at),
   };

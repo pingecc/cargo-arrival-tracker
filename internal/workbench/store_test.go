@@ -145,7 +145,7 @@ func TestStoreAddApplyAndNotify(t *testing.T) {
 		t.Fatalf("修改失败：%+v err=%v", updated, err)
 	}
 
-	if _, err := store.DeleteShipment("160-19553936"); err != nil {
+	if err := store.DeleteShipment("160-19553936"); err != nil {
 		t.Fatalf("删除失败：%v", err)
 	}
 	deleted, err := store.GetShipment("160-19553936")

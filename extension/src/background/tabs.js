@@ -2,7 +2,7 @@
 //
 // 所有航司查询都在「真实标签页」里执行：打开该航司的追踪页，注入适配器脚本，
 // 让它用页面自己的 Cookie / 请求环境去查。这样才不需要服务器代理、也不会被
-// 站点的反爬拦住；截图也直接从同一个页面取。
+// 站点的反爬拦住。
 
 const state = {
   windowId: null,
@@ -262,87 +262,6 @@ export async function ping(tabId) {
     return results?.[0]?.result ?? null;
   } catch {
     return null;
-  }
-}
-
-function dataUrlToBlob(dataUrl) {
-  const [header, payload] = String(dataUrl).split(',');
-  const mime = /data:([^;]+)/.exec(header)?.[1] ?? 'image/jpeg';
-  const binary = atob(payload);
-  const bytes = new Uint8Array(binary.length);
-  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
-  return new Blob([bytes], { type: mime });
-}
-
-/**
- * 截图：优先用调试协议抓整页（后台标签页也能抓），失败再退回可见区域截图。
- * @param {number} tabId
- * @param {{fullPage?: boolean, quality?: number}} [options]
- * @returns {Promise<{blob: Blob, width: number, height: number, mode: string}>}
- */
-export async function captureScreenshot(tabId, options = {}) {
-  const { fullPage = true, quality = 70 } = options;
-  const tab = await chrome.tabs.get(tabId).catch(() => null);
-  if (!tab) throw new Error('截图失败：标签页已关闭');
-  // 很多机器上 captureVisibleTab 要求窗口在前台，debugger 也更稳：先激活再截
-  await chrome.windows.update(tab.windowId, { focused: true }).catch(() => {});
-  await chrome.tabs.update(tabId, { active: true }).catch(() => {});
-  await new Promise((done) => setTimeout(done, 350));
-
-  let lastError = null;
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    try {
-      await chrome.debugger.attach({ tabId }, '1.3');
-      try {
-        const metrics = await chrome.debugger.sendCommand({ tabId }, 'Page.getLayoutMetrics').catch(() => null);
-        const shot = await chrome.debugger.sendCommand({ tabId }, 'Page.captureScreenshot', {
-          format: 'jpeg',
-          quality,
-          captureBeyondViewport: fullPage,
-          fromSurface: true,
-        });
-        if (!shot?.data) throw new Error('返回空图片');
-        const blob = dataUrlToBlob(`data:image/jpeg;base64,${shot.data}`);
-        const size = metrics?.cssContentSize ?? metrics?.contentSize ?? null;
-        return { blob, width: Math.round(size?.width ?? 0), height: Math.round(size?.height ?? 0), mode: 'debugger' };
-      } finally {
-        await chrome.debugger.detach({ tabId }).catch(() => {});
-      }
-    } catch (error) {
-      lastError = error;
-    }
-
-    try {
-      const dataUrl = await withTimeout(
-        chrome.tabs.captureVisibleTab(tab.windowId, { format: 'jpeg', quality }),
-        15000,
-        '截图',
-      );
-      if (!dataUrl) throw new Error('返回空图片');
-      return { blob: dataUrlToBlob(dataUrl), width: 0, height: 0, mode: 'visible' };
-    } catch (error) {
-      lastError = error;
-    }
-    await new Promise((done) => setTimeout(done, 500));
-  }
-  throw new Error(`截图失败：${lastError?.message || '未知错误'}`);
-}
-
-/** 缩小 + 重新压缩，控制企微图片消息的体积。 */
-export async function compressImage(blob, { maxWidth = 1280, quality = 0.72 } = {}) {
-  try {
-    const bitmap = await createImageBitmap(blob);
-    const scale = Math.min(1, maxWidth / bitmap.width);
-    const width = Math.max(1, Math.round(bitmap.width * scale));
-    const height = Math.max(1, Math.round(bitmap.height * scale));
-    const canvas = new OffscreenCanvas(width, height);
-    const context = canvas.getContext('2d');
-    context.drawImage(bitmap, 0, 0, width, height);
-    const output = await canvas.convertToBlob({ type: 'image/jpeg', quality });
-    bitmap.close?.();
-    return { blob: output, width, height };
-  } catch {
-    return { blob, width: 0, height: 0 };
   }
 }
 

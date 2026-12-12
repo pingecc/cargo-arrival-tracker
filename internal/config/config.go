@@ -60,24 +60,6 @@ type Settings struct {
 	// AWBHubFallback 航司自己的适配器查不到时，是否再用 AWBHub 聚合站兜底。
 	AWBHubFallback bool
 
-	// CaptureEnabled 是否启用航司页面截图。
-	CaptureEnabled bool
-	// CaptureHeadless 截图浏览器默认是否无头。
-	CaptureHeadless bool
-	// CaptureTimeout 单次截图超时（秒）。
-	CaptureTimeout float64
-	// CaptureDir 截图文件目录。
-	CaptureDir string
-	// CaptureMaxHeight 截图默认只保留顶部多少像素（0=不裁剪）。
-	// 航司结果页的详细信息都在上半屏，下方是冗长的轨迹，截进来只会让图片又长又糊。
-	CaptureMaxHeight int
-	// CaptureEvidenceFallback 实时页面截图失败时，是否用已取回的数据渲染一张快照。
-	// 默认关闭：宁可没有图（通知里给来源链接），也不要一张看着像截图、其实自己画的图。
-	CaptureEvidenceFallback bool
-	// CapturePortalFallback 主站和 AWBHub 都截不到时，是否经 trackandtrace 门户跳到航司页面再截。
-	CapturePortalFallback bool
-	// CaptureQueueWaitSeconds 截图排队等待上限（秒）：截图串行执行，前面的票没截完就排队。
-	CaptureQueueWaitSeconds int
 	// WeComAllowedHosts 允许的企微 webhook 主机（防 SSRF）。
 	WeComAllowedHosts []string
 }
@@ -133,15 +115,7 @@ func Load() Settings {
 		TrackingSkipPrefixes:          normalizePrefixes(envString("TRACKING_SKIP_PREFIXES", "")),
 		AWBHubFallback:                envBool("AWBHUB_FALLBACK", true),
 
-		CaptureEnabled:          envBool("CAPTURE_ENABLED", true),
-		CaptureHeadless:         envBool("CAPTURE_HEADLESS", true),
-		CaptureTimeout:          envFloat("CAPTURE_TIMEOUT", 45),
-		CaptureDir:              envPath(base, "CAPTURE_DIR", filepath.Join("data", "screenshots")),
-		CaptureMaxHeight:        envInt("CAPTURE_MAX_HEIGHT", 1200),
-		CaptureEvidenceFallback: envBool("CAPTURE_EVIDENCE_FALLBACK", false),
-		CapturePortalFallback:   envBool("CAPTURE_PORTAL_FALLBACK", true),
-		CaptureQueueWaitSeconds: envInt("CAPTURE_QUEUE_WAIT_SECONDS", 90),
-		WeComAllowedHosts:       splitList(envString("WECOM_ALLOWED_HOSTS", "qyapi.weixin.qq.com")),
+		WeComAllowedHosts: splitList(envString("WECOM_ALLOWED_HOSTS", "qyapi.weixin.qq.com")),
 	}
 	if settings.MaxConcurrency < 1 {
 		settings.MaxConcurrency = 1
@@ -160,9 +134,6 @@ func Load() Settings {
 	}
 	if settings.TrackingBatchLimit > 200 {
 		settings.TrackingBatchLimit = 200
-	}
-	if settings.CaptureTimeout <= 0 {
-		settings.CaptureTimeout = 45
 	}
 	if len(settings.WeComAllowedHosts) == 0 {
 		settings.WeComAllowedHosts = []string{"qyapi.weixin.qq.com"}

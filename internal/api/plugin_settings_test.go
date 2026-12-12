@@ -12,7 +12,6 @@ func TestPluginSettingsRoundTrip(t *testing.T) {
 	env := newTestEnvWith(t, func(settings *config.Settings) {
 		settings.WorkbenchToken = "secret-token"
 		settings.TrackingEnabled = false
-		settings.CaptureEnabled = false
 		// 后端认定由插件接管的航司（面板据此只显示这些）
 		settings.TrackingSkipPrefixes = []string{"112", "235"}
 	})
@@ -36,7 +35,7 @@ func TestPluginSettingsRoundTrip(t *testing.T) {
 	}
 
 	status, body = workbenchRequest(t, env, http.MethodPut, "/api/workbench/plugin-settings", "secret-token",
-		map[string]any{"panelRefreshSeconds": 30, "localScreenshot": false})
+		map[string]any{"panelRefreshSeconds": 30})
 	if status != http.StatusOK {
 		t.Fatalf("保存状态码 = %d：%s", status, body)
 	}
@@ -46,7 +45,7 @@ func TestPluginSettingsRoundTrip(t *testing.T) {
 	if err := json.Unmarshal(body, &saved); err != nil {
 		t.Fatalf("解析保存结果失败：%v", err)
 	}
-	if saved.Settings["panelRefreshSeconds"] != "30" || saved.Settings["localScreenshot"] != "false" {
+	if saved.Settings["panelRefreshSeconds"] != "30" {
 		t.Fatalf("保存结果 = %v", saved.Settings)
 	}
 
@@ -70,7 +69,6 @@ func TestPluginSettingsValidation(t *testing.T) {
 	env := newTestEnvWith(t, func(settings *config.Settings) {
 		settings.WorkbenchToken = "secret-token"
 		settings.TrackingEnabled = false
-		settings.CaptureEnabled = false
 	})
 
 	cases := []struct {
@@ -80,7 +78,6 @@ func TestPluginSettingsValidation(t *testing.T) {
 	}{
 		{"刷新间隔超范围", map[string]any{"panelRefreshSeconds": 1}, http.StatusBadRequest},
 		{"未知键", map[string]any{"somethingElse": 1}, http.StatusBadRequest},
-		{"截图非布尔", map[string]any{"localScreenshot": "yes"}, http.StatusBadRequest},
 		{"已下线的并发配置", map[string]any{"localConcurrency": 2}, http.StatusBadRequest},
 	}
 	for _, item := range cases {

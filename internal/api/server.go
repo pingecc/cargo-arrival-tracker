@@ -17,7 +17,6 @@ import (
 
 	"arrivaltracker/internal/adapters"
 	"arrivaltracker/internal/awb"
-	"arrivaltracker/internal/capture"
 	"arrivaltracker/internal/config"
 	"arrivaltracker/internal/demo"
 	"arrivaltracker/internal/excel"
@@ -64,8 +63,7 @@ func New(settings *config.Settings) (*Server, error) {
 	server.Queryer = query.New(server.Registry(), server.Adapters, settings)
 	server.Jobs = jobs.NewStore(settings, server.Queryer, history)
 
-	capturer := capture.New(settings)
-	workbenchService, err := workbench.New(settings, server.Queryer, capturer)
+	workbenchService, err := workbench.New(settings, server.Queryer)
 	if err != nil {
 		server.Adapters.CloseAll()
 		_ = history.Close()

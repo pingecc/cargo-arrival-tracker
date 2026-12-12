@@ -42,33 +42,6 @@ func TestProjectRulesHaveSourceURL(t *testing.T) {
 	}
 }
 
-func TestProjectRulesCaptureModes(t *testing.T) {
-	registry := loadProjectConfig(t)
-	for _, code := range []string{"160", "180", "695", "014", "731"} {
-		rule := registry.Get(code)
-		if rule == nil {
-			t.Errorf("缺少截图精配规则：%s", code)
-			continue
-		}
-		if rule.CaptureMode() != "steps" {
-			t.Errorf("%s capture_mode = %q，want steps", code, rule.CaptureMode())
-		}
-		if len(rule.Capture) == 0 || rule.Capture["steps"] == nil {
-			t.Errorf("%s 缺少 capture.steps", code)
-		}
-	}
-	for _, code := range []string{"205", "297", "838"} {
-		rule := registry.Get(code)
-		if rule == nil {
-			t.Errorf("缺少 auto 截图规则：%s", code)
-			continue
-		}
-		if rule.CaptureMode() != "auto" {
-			t.Errorf("%s capture_mode = %q，want auto", code, rule.CaptureMode())
-		}
-	}
-}
-
 func TestProjectRulesCoverage(t *testing.T) {
 	registry := loadProjectConfig(t)
 	expected := []string{

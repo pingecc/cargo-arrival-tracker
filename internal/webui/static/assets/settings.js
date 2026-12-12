@@ -17,7 +17,6 @@ function statusHtml() {
   const health = state.health || {}
   const summary = state.summary || {}
   const tracking = summary.tracking || {}
-  const capture = summary.capture || {}
   const webhooks = summary.webhooks || {}
   return [
     statusLine('连接', state.connected ? '已连接' : '未连接'),
@@ -26,7 +25,6 @@ function statusHtml() {
     statusLine('后端时间', health.time || '—'),
     statusLine('轮询', `${enabledText(tracking.enabled)} · 每 ${Number(tracking.scan_seconds) || 0}s 扫描 · 默认 ${Number(tracking.interval_minutes) || 0} 分钟 · 队列 ${Number(tracking.queue) || 0}`),
     statusLine('轮询进行中', `${Number(tracking.in_flight) || 0} 条`),
-    statusLine('截图能力', `${enabledText(capture.enabled)} · ${capture.browser_available ? '浏览器可用' : '浏览器不可用'}`),
     statusLine('webhook', `${Number(webhooks.total) || 0} 个 · 启用 ${Number(webhooks.enabled) || 0} 个`),
     statusLine('应用版本', '清关落地工作台 Web v0.1'),
   ].join('')
@@ -139,66 +137,6 @@ function renderPolicy() {
     <span class="settings-note">改了默认轮询间隔后，还在用旧默认值的提单会立即按新间隔重排下一次查询时间（单独设置过间隔的提单不动）。</span>
   </div>`
   setPolicyMessage(state.policyMessage, state.policyOK)
-}
-
-/* --------------------------------------------------- 截图能力与兜底规则 */
-
-function renderCaptureCard() {
-  const host = $('#capture-card')
-  if (!host) return
-  const info = state.captureInfo
-  if (!info) {
-    const hint = state.captureError || (state.connected ? '正在读取后端设置…' : '未连接后端：连接成功后显示')
-    host.innerHTML = `<div class="card-head">
-      <div class="card-titles">
-        <h2>兜底与截图规则</h2>
-        <p>${esc(hint)}</p>
-      </div>
-    </div>`
-    return
-  }
-  const steps = (info.steps || []).map((step) => `<div class="status-line">
-      <span class="status-label">第 ${Number(step.order) || 0} 步</span>
-      <span class="status-value">${esc(step.label)} ${step.enabled ? tag('启用', 'green') : tag('关闭', 'muted')}
-        <span class="policy-hint">${esc(step.detail)}</span></span>
-    </div>`).join('')
-  const checks = (info.checks || [])
-    .map((text) => `<span class="settings-note">· ${esc(text)}</span>`).join('')
-  const notes = (info.notes || [])
-    .map((text) => `<span class="settings-note">— ${esc(text)}</span>`).join('')
-  const heightText = Number(info.max_height) > 0 ? `只保留顶部 ${Number(info.max_height)}px` : '保留完整长图'
-  host.innerHTML = `<div class="card-head">
-    <div class="card-titles">
-      <h2>兜底与截图规则</h2>
-      <p>航司页面截图失败时依次尝试的兜底站点，以及什么算「截到了结果」</p>
-    </div>
-    <div class="card-actions">
-      <span class="muted small">${info.enabled ? '截图已启用' : '截图未启用'} · ${heightText}${info.evidence_fallback ? ' · 允许生成数据快照' : ''}</span>
-    </div>
-  </div>
-  <div class="card-body">
-    <span class="section-label">兜底顺序</span>
-    <div class="status-lines">${steps}</div>
-    <span class="section-label">判定规则</span>
-    ${checks}
-    <span class="section-label">说明</span>
-    ${notes}
-  </div>`
-}
-
-async function loadCapture() {
-  if (!state.connected) {
-    renderCaptureCard()
-    return
-  }
-  try {
-    state.captureInfo = await api.captureSettings()
-    state.captureError = ''
-  } catch (error) {
-    state.captureInfo = null
-    state.captureError = `读取截图规则失败：${error.message}`
-  }
-  renderCaptureCard()
 }
 
 function readPolicyForm() {
@@ -411,7 +349,7 @@ export function mount(host) {
         <div class="card-head">
           <div class="card-titles">
             <h2>后端状态</h2>
-            <p>连接、轮询、截图与通知能力</p>
+            <p>连接、轮询与通知能力</p>
           </div>
         </div>
         <div class="card-body"><div class="status-lines" id="status-lines">${statusHtml()}</div></div>
@@ -420,14 +358,11 @@ export function mount(host) {
 
     <section class="card" id="policy-card"></section>
 
-    <section class="card" id="capture-card"></section>
   </div>`
 
   setMessage(state.settingsMessage, state.settingsOK)
   renderPolicy()
-  renderCaptureCard()
   void loadPolicy()
-  void loadCapture()
   const input = $('#settings-token')
   if (input) {
     input.addEventListener('input', () => { state.tokenDraft = input.value })
@@ -465,7 +400,6 @@ export async function refresh() {
     setMessage(`刷新失败：${error.message}`, false)
   }
   await loadPolicy()
-  await loadCapture()
 }
 
 export function onKey() {

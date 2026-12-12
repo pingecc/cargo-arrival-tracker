@@ -9,14 +9,8 @@ import (
 
 const maxMessageBytes = 4000
 
-// BuildMessage 构建企微 markdown 消息；hasScreenshot 决定截图行文案。
-func BuildMessage(shipment *Shipment, event string, hasScreenshot bool) string {
-	return BuildMessageFlagged(shipment, event, hasScreenshot, "")
-}
-
-// BuildMessageFlagged 构建企微 markdown 消息。
-// screenshotNote 非空时（实时页面截图失败、改用兜底数据快照）说明在截图行里。
-func BuildMessageFlagged(shipment *Shipment, event string, hasScreenshot bool, screenshotNote string) string {
+// BuildMessage 构建企微 markdown 消息（末行附航司来源链接）。
+func BuildMessage(shipment *Shipment, event string) string {
 	if shipment == nil {
 		return ""
 	}
@@ -49,7 +43,7 @@ func BuildMessageFlagged(shipment *Shipment, event string, hasScreenshot bool, s
 	if len(shipment.Batches) > 10 {
 		lines = append(lines, fmt.Sprintf("…等 %d 批", len(shipment.Batches)))
 	}
-	lines = append(lines, screenshotLine(shipment, hasScreenshot, screenshotNote))
+	lines = append(lines, sourceLine(shipment))
 	return truncateUTF8(strings.Join(lines, "\n"), maxMessageBytes)
 }
 
@@ -108,18 +102,12 @@ func batchOrdinal(index int, label *string) string {
 	return fmt.Sprintf("第%d批", number)
 }
 
-func screenshotLine(shipment *Shipment, hasScreenshot bool, screenshotNote string) string {
-	if hasScreenshot {
-		note := strings.TrimSpace(screenshotNote)
-		if note != "" {
-			return "航司截图：见下一条图片消息（" + note + "）"
-		}
-		return "航司截图：见下一条图片消息"
-	}
+// sourceLine 通知末行的航司来源链接。
+func sourceLine(shipment *Shipment) string {
 	if source := textOf(shipment.SourceURL); source != "" {
-		return "航司截图：[查看航司来源](" + source + ")（自动截图失败）"
+		return "航司来源：[查看航司页面](" + source + ")"
 	}
-	return "航司截图：暂无"
+	return "航司来源：暂无"
 }
 
 // BuildTestMessage 构建 webhook 测试消息。

@@ -2,7 +2,6 @@ package workbench
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -13,7 +12,7 @@ import (
 	"arrivaltracker/internal/config"
 )
 
-func TestNotifierSendsMarkdownAndImage(t *testing.T) {
+func TestNotifierSendsMarkdown(t *testing.T) {
 	var payloads []map[string]any
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		body, _ := io.ReadAll(request.Body)
@@ -35,29 +34,12 @@ func TestNotifierSendsMarkdownAndImage(t *testing.T) {
 	if err := notifier.SendMarkdown(context.Background(), webhook, "**测试**"); err != nil {
 		t.Fatalf("发送 markdown 失败：%v", err)
 	}
-	image := []byte("fake-jpeg-bytes")
-	if err := notifier.SendImage(context.Background(), webhook, image); err != nil {
-		t.Fatalf("发送图片失败：%v", err)
-	}
-	if len(payloads) != 2 {
+	if len(payloads) != 1 {
 		t.Fatalf("请求数 = %d", len(payloads))
-	}
-	if payloads[0]["msgtype"] != "markdown" {
-		t.Fatalf("第一条 = %+v", payloads[0])
 	}
 	markdown, _ := payloads[0]["markdown"].(map[string]any)
 	if markdown == nil || !strings.Contains(markdown["content"].(string), "测试") {
 		t.Fatalf("markdown = %+v", payloads[0])
-	}
-	imagePayload, _ := payloads[1]["image"].(map[string]any)
-	if imagePayload == nil {
-		t.Fatalf("第二条 = %+v", payloads[1])
-	}
-	if imagePayload["base64"] != base64.StdEncoding.EncodeToString(image) {
-		t.Fatalf("base64 不正确")
-	}
-	if imagePayload["md5"] == "" {
-		t.Fatalf("缺少 md5")
 	}
 }
 

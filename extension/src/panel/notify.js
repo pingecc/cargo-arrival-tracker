@@ -11,7 +11,7 @@ let host = null;
 export function meta() {
   return {
     title: '通知推送',
-    subtitle: '分批落地 / 全部落地时由后端推送到企微群，附航司页面截图（插件补查的票用插件截图）',
+    subtitle: '分批落地 / 全部落地时由后端推送到企微群（附航司来源链接）',
   };
 }
 
@@ -58,7 +58,6 @@ function notificationHtml(item) {
           ${item.attempts ? `<span class="faint small">第 ${item.attempts} 次</span>` : ''}
         </div>
         ${item.error ? `<div class="notify-sub" style="color:var(--danger)">${esc(item.error)}</div>` : ''}
-        ${item.screenshotError ? `<div class="notify-sub">${esc(item.screenshotError)}</div>` : ''}
       </div>
       <span class="notify-time">${esc(F.relativeTime(item.sentAt || item.createdAt))}</span>
     </div>`;
@@ -86,7 +85,7 @@ function render(data) {
           <div class="empty" style="padding:26px 10px">
             <span class="empty-icon">${icon('bell')}</span>
             <h3>还没有配置群机器人</h3>
-            <p>配好之后，分批落地和全部落地会自动推送，并附上航司页面截图。</p>
+            <p>配好之后，分批落地和全部落地会自动推送到企微群。</p>
             <div class="btn-row"><button class="btn btn-primary btn-sm" type="button" data-action="add-webhook">添加群机器人</button></div>
           </div>`}
       </div>

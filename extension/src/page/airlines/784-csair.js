@@ -47,7 +47,7 @@
   const HOST = 'https://tang.csair.com';
   const PAGE = `${HOST}/EN/WebFace/Tang.WebFace.Cargo/AgentAwbBrower.aspx`;
 
-  // WebForms 控件 ID（与 config/airlines.json 的 capture.wait_for 一致）。
+  // WebForms 控件 ID（与 config/airlines.json 的查询等待选择器一致）。
   const P = 'ctl00_ContentPlaceHolder1_';
   const PREFIX_SEL = `#${P}txtPrefix`;
   const NO_SEL = `#${P}txtNo`;
@@ -57,7 +57,7 @@
   const TABLE_SEL = `#${P}gvCargoState`;
 
   const IFRAME_ID = '__at_csair_sink';
-  const RESULT_TIMEOUT = 240000; // 与 catalog capture.timeout 一致
+  const RESULT_TIMEOUT = 240000; // 与 catalog 查询超时一致
   const SLIDER_ATTEMPTS = 8;
 
   // 与 Go 版一致：时间行以 20xx-xx-xx hh:mm 开头，航班号两位代码 + 3~4 位数字。

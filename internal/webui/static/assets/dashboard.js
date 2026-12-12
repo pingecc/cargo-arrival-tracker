@@ -5,7 +5,7 @@ import {
   copyText, esc, icon, openExternal, saveBlob, setBusyButton, setBanner, state, tag, toast,
 } from './core.js'
 import {
-  batchTitle, clampPage, downloadFileName, FILTERS, filterLabel, formatBytes,
+  batchTitle, clampPage, downloadFileName, FILTERS, filterLabel,
   kind, kindTone, notificationLine, pageCount, pagerSummary, parseAWBs, pieces,
   resultMeta, splitMail, text, timeNow, visiblePages,
 } from './format.js'
@@ -591,7 +591,7 @@ async function deleteSelected(button) {
   }
   const confirmed = await confirmDialog({
     title: '清除跟踪提单',
-    message: `确定清除所选的 ${awbs.length} 条提单？该提单的截图文件、截图记录和通知记录都会一并删除，删除后不可恢复。`,
+    message: `确定清除所选的 ${awbs.length} 条提单？该提单的通知记录会一并删除，删除后不可恢复。`,
     confirm: `清除 ${awbs.length} 条`,
     danger: true,
   })
@@ -620,13 +620,6 @@ async function deleteSelected(button) {
 }
 
 /* ------------------------------------------------------------------ 详情抽屉 */
-
-function revokeDetailImage() {
-  if (state.detailImage) {
-    URL.revokeObjectURL(state.detailImage)
-    state.detailImage = ''
-  }
-}
 
 function drawerHeaderHtml() {
   const shipment = state.detail
@@ -707,26 +700,6 @@ function batchCardHtml(batch, index) {
   </div>`
 }
 
-function screenshotBlockHtml(shipment) {
-  if (state.detailImageError) {
-    return `<span class="shot-hint">截图加载失败：${esc(state.detailImageError)}</span>`
-  }
-  if (state.detailImageLoading) {
-    return `<div class="loading-box"><span class="spinner"></span><span>正在加载截图…</span></div>`
-  }
-  if (!state.detailImage) {
-    return `<span class="shot-hint">暂无截图。分批通知会自动截图，也可点「截图」手动生成。</span>`
-  }
-  return `<div class="shot-block">
-    <img class="shot-img" src="${esc(state.detailImage)}" alt="航司截图" data-action="preview-image" data-src="${esc(state.detailImage)}">
-    <div class="form-row">
-      <button type="button" class="btn btn-secondary btn-sm" data-action="preview-image"
-        data-src="${esc(state.detailImage)}">${icon('expand')}看大图</button>
-      <span class="shot-hint">截图由服务器生成</span>
-    </div>
-  </div>`
-}
-
 // 「立即刷新」是否还在跑：本地轮询中，或后端 inflight（定时任务/别人正在查同一票）。
 function shipmentChecking(shipment) {
   if (!shipment) return false
@@ -785,8 +758,6 @@ function detailBodyHtml() {
         ${checking ? 'disabled' : ''}>${checking
           ? '<span class="spinner" aria-hidden="true"></span>查询中…'
           : `${icon('refresh')}立即刷新`}</button>
-      <button type="button" class="btn btn-secondary" data-action="detail-shot"
-        ${state.shotBusy ? 'disabled' : ''}>${icon('camera')}${state.shotBusy ? '截图中…' : '截图'}</button>
       <button type="button" class="btn btn-secondary" data-action="detail-notify"
         ${state.notifyBusy ? 'disabled' : ''}>${icon('send')}${state.notifyBusy ? '发送中…' : '重新通知'}</button>
       ${shipment.is_split
@@ -808,8 +779,6 @@ function detailBodyHtml() {
   } else {
     shipment.batches.forEach((batch, index) => children.push(batchCardHtml(batch, index)))
   }
-  children.push('<span class="section-label">航司截图</span>')
-  children.push(screenshotBlockHtml(shipment))
   if (shipment.notifications && shipment.notifications.length) {
     children.push('<span class="section-label">最近通知</span>')
     for (const item of shipment.notifications) {
@@ -849,7 +818,6 @@ export function openDetail(awb) {
   state.detail = null
   state.detailLoading = true
   state.detailError = ''
-  state.shotBusy = false
   state.notifyBusy = false
   // 换一票就清掉上一票的刷新提示（查询还在后台跑时不要动，回来还要接着显示）。
   if (!state.refreshPolling) {
@@ -857,9 +825,6 @@ export function openDetail(awb) {
     state.refreshNote = ''
     state.refreshError = false
   }
-  revokeDetailImage()
-  state.detailImageError = ''
-  state.detailImageLoading = false
   const seq = ++state.detailSeq
   renderDrawer()
   return loadDetail(awb, { reset: true, seq })
@@ -871,9 +836,6 @@ async function loadDetail(awb, { reset = false, seq = null } = {}) {
     state.detail = null
     state.detailLoading = true
     state.detailError = ''
-    revokeDetailImage()
-    state.detailImageError = ''
-    state.detailImageLoading = false
     renderDrawer()
   }
   try {
@@ -887,40 +849,12 @@ async function loadDetail(awb, { reset = false, seq = null } = {}) {
       mailPending = ''
       openMail()
     }
-    if (shipment.screenshots && shipment.screenshots.length) {
-      loadScreenshot(shipment.screenshots[0].id, token)
-    } else {
-      state.detailImageLoading = false
-      revokeDetailImage()
-      state.detailImageError = ''
-      renderDrawer()
-    }
   } catch (error) {
     if (state.selected !== awb || token !== state.detailSeq) return
     state.detailLoading = false
     state.detailError = error.message
     if (mailPending === awb) mailPending = ''
     setBanner(`读取提单详情失败：${error.message}`, true)
-    renderDrawer()
-  }
-}
-
-async function loadScreenshot(id, token) {
-  state.detailImageLoading = true
-  state.detailImageError = ''
-  renderDrawer()
-  try {
-    const response = await api.screenshotBytes(id)
-    const blob = await response.blob()
-    if (token !== state.detailSeq) return
-    revokeDetailImage()
-    state.detailImage = URL.createObjectURL(blob)
-    state.detailImageLoading = false
-    renderDrawer()
-  } catch (error) {
-    if (token !== state.detailSeq) return
-    state.detailImageLoading = false
-    state.detailImageError = error.message
     renderDrawer()
   }
 }
@@ -932,16 +866,12 @@ export function closeDetail() {
   state.detail = null
   state.detailLoading = false
   state.detailError = ''
-  state.shotBusy = false
   // 查询还在后台跑时保留提示，下次打开同一票还能看到结果。
   if (!state.refreshPolling) {
     state.refreshAwb = ''
     state.refreshNote = ''
     state.refreshError = false
   }
-  revokeDetailImage()
-  state.detailImageError = ''
-  state.detailImageLoading = false
   mailPending = ''
   closeMail()
   renderDrawer()
@@ -1239,28 +1169,11 @@ async function pollRefresh(awbNumber, before, token) {
   load({ silent: true })
 }
 
-async function runScreenshot(awb) {
-  if (state.shotBusy) return
-  state.shotBusy = true
-  renderDrawer()
-  setBanner('正在截取航司页面，最长约 90 秒…', false)
-  try {
-    const shot = await api.screenshot(awb)
-    setBanner(`截图成功（${formatBytes(shot.bytes)}）`, false)
-    if (state.selected === awb) await loadDetail(awb, { reset: false })
-  } catch (error) {
-    setBanner(`截图失败：${error.message}`, true)
-  } finally {
-    state.shotBusy = false
-    if (state.selected === awb) renderDrawer()
-  }
-}
-
 async function runNotify(awb) {
   if (state.notifyBusy) return
   const confirmed = await confirmDialog({
     title: '重新发送通知',
-    message: `确定向企微群重新发送 ${awb} 的分批通知？发送时会自动补一张最新截图。`,
+    message: `确定向企微群重新发送 ${awb} 的分批通知？`,
     confirm: '发送',
   })
   if (!confirmed) return
@@ -1303,7 +1216,7 @@ async function toggleShipment(awb, enabled) {
 async function deleteShipment(awb) {
   const confirmed = await confirmDialog({
     title: '删除跟踪',
-    message: `确定不再跟踪 ${awb}？该提单的截图文件、截图记录和通知记录都会一并删除，删除后不可恢复。`,
+    message: `确定不再跟踪 ${awb}？该提单的通知记录会一并删除，删除后不可恢复。`,
     confirm: '删除',
     danger: true,
   })
@@ -1511,7 +1424,6 @@ action('copy-awb', (element) => {
 action('close-detail', () => closeDetail())
 action('detail-copy', () => copyText(state.selected, '提单号'))
 action('detail-refresh', () => refreshShipment(state.selected))
-action('detail-shot', () => runScreenshot(state.selected))
 action('detail-notify', () => runNotify(state.selected))
 action('detail-mail', () => openMail())
 action('mail-lang', (element) => {

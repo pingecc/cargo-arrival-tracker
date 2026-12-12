@@ -121,7 +121,6 @@ try {
     localAirlines: ['112','160','784','932','999','014','235','086','695'],
     localConcurrency: 1,
     localIntervalMinutes: 15,
-    localScreenshot: true,
   } })`);
 
   const pageTarget = await (await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, { method: 'PUT' })).json();

@@ -177,7 +177,7 @@ function rowHtml(shipment) {
       </td>
       <td class="col-actions">
         <div class="row-actions">
-          ${isSplit ? `<button class="icon-btn" type="button" title="重新发送分批通知（带最新截图）" data-action="notify-now" data-awb="${esc(shipment.awb)}" data-event="split">${icon('bell', 'ico ico-sm')}</button>` : ''}
+          ${isSplit ? `<button class="icon-btn" type="button" title="重新发送分批通知" data-action="notify-now" data-awb="${esc(shipment.awb)}" data-event="split">${icon('bell', 'ico ico-sm')}</button>` : ''}
           <button class="icon-btn" type="button" title="插件查询（在浏览器里打航司页面）" data-action="local-query" data-awb="${esc(shipment.awb)}">${icon('globe', 'ico ico-sm')}</button>
           <button class="icon-btn" type="button" title="后端查询" data-action="refresh-one" data-awb="${esc(shipment.awb)}">${icon('refresh', 'ico ico-sm')}</button>
           <button class="icon-btn" type="button" title="暂停 / 恢复" data-action="toggle-shipment" data-awb="${esc(shipment.awb)}">
@@ -338,12 +338,11 @@ function batchCardHtml(batch) {
   `;
 }
 
-/** 详情里的企微通知：分批/落地各一条，可点「再通知」，有最新截图会自动带上。 */
+/** 详情里的企微通知：分批/落地各一条，可点「再通知」。 */
 function notifySectionHtml(shipment) {
   const split = F.isSplitShipment(shipment);
   if (!split && !shipment.landed) return '';
 
-  const hasShot = (shipment.screenshots ?? []).length > 0;
   const rows = [];
   if (split) rows.push(['split', '分批通知']);
   if (shipment.landed) rows.push(['landed', '落地通知']);
@@ -373,7 +372,7 @@ function notifySectionHtml(shipment) {
         <span class="spacer"></span>
       </div>
       ${body}
-      <div class="form-hint">${hasShot ? '重新通知会带上最新一张航司截图。' : '当前没有截图，将用来源数据快照。'}</div>
+      <div class="form-hint">重新通知只发文本消息，附航司来源链接。</div>
     </div>`;
 }
 
@@ -383,7 +382,6 @@ function drawerHtml(shipment) {
   const kindClass = `kind-${F.kindTone(arrival.kind)}`;
   const progress = state.progress[shipment.awb];
   const source = safeUrl(shipment.sourceUrl);
-  const shotList = shipment.screenshots ?? [];
 
   return `
     <div class="drawer-overlay" data-action="close-drawer"></div>
@@ -439,21 +437,6 @@ function drawerHtml(shipment) {
             ? shipment.batches.map(batchCardHtml).join('')
             : '<p class="small muted">还没有查询到航班数据。</p>'}
         </div>
-
-        <div class="section">
-          <div class="section-head">
-            <h3>航司页面截图</h3><span class="count">${shotList.length} 张</span>
-            <span class="spacer"></span>
-            <button class="btn btn-sm" type="button" data-action="screenshot-drawer">${icon('image')}截图</button>
-          </div>
-          <div class="shots" id="shotList">
-            ${shotList.length ? shotList.map((shot) => `
-              <div class="shot" data-action="view-screenshot" data-id="${esc(shot.id)}">
-                <img alt="航司截图" data-shot="${esc(shot.id)}">
-                <span class="shot-meta">${esc(F.shortStamp(shot.createdAt))}</span>
-              </div>`).join('') : '<p class="small muted">还没有截图。点「截图」会查一次并保存航司页面（后端查不到的航司由插件截）。</p>'}
-          </div>
-        </div>
       </div>
       <footer class="drawer-actions">
         <button class="btn btn-primary btn-sm" type="button" data-action="refresh-drawer">${icon('refresh')}后端查询</button>
@@ -485,21 +468,6 @@ async function renderDrawer(awb, { keepScroll = false } = {}) {
   const scroll = keepScroll ? (root.querySelector('.drawer-body')?.scrollTop ?? 0) : 0;
   root.innerHTML = drawerHtml(shipment);
   root.querySelector('.drawer-body').scrollTop = scroll;
-  await hydrateScreenshots();
-}
-
-async function hydrateScreenshots() {
-  const images = document.querySelectorAll('#shotList img[data-shot]');
-  for (const image of images) {
-    const id = image.dataset.shot;
-    try {
-      const response = await runBackend((config) => backend.screenshotBytes(config, id));
-      const blob = await response.blob();
-      image.src = URL.createObjectURL(blob);
-    } catch {
-      /* 截图可能已被清理 */
-    }
-  }
 }
 
 export async function openDetail(awb) {
@@ -664,7 +632,7 @@ registerActions({
     if (!awbs.length) return;
     const confirmed = await confirmDialog({
       title: '删除所选提单',
-      message: `确定要从后端跟踪表删除这 ${awbs.length} 条吗？截图与通知记录会一并清理，且不可恢复。`,
+      message: `确定要从后端跟踪表删除这 ${awbs.length} 条吗？通知记录会一并清理，且不可恢复。`,
       confirmText: '删除',
       danger: true,
     });
@@ -728,27 +696,6 @@ registerActions({
     await refresh({ silent: true });
   },
 
-  'screenshot-drawer': async () => {
-    const awb = state.drawerAWB;
-    if (!awb) return;
-    const prefixes = state.pluginSettings?.skipPrefixes ?? [];
-    const pluginManaged = prefixes.includes(String(awb).slice(0, 3));
-    if (pluginManaged) {
-      toast('该航司由插件截图，正在查询并截图…', 'info', 4000);
-      await localQuery(awb);
-    } else {
-      toast('正在截取航司页面…', 'info', 5000);
-      try {
-        await runBackend((config) => backend.screenshot(config, awb));
-      } catch {
-        toast('后端截图失败，改用插件查询并截图…', 'warn', 4000);
-        await localQuery(awb);
-      }
-    }
-    toast('截图已保存', 'ok');
-    await renderDrawer(awb, { keepScroll: true });
-  },
-
   // 列表操作栏：插件查询（在浏览器里打开航司页面）
   // 列表/详情：手动（重新）发送企微通知
   'notify-now': async (element) => {
@@ -757,9 +704,7 @@ registerActions({
     if (!awb) return;
     const result = await runBackend((config) => backend.notify(config, awb, event));
     if (result?.queued) {
-      toast(result.screenshot_id
-        ? `已加入通知队列（带最新截图）`
-        : '已加入通知队列（暂无截图，将用数据快照）', 'ok', 4000);
+      toast('已加入通知队列', 'ok', 4000);
     } else {
       toast('没有启用的群机器人订阅该事件，未发送', 'warn', 4000);
     }
@@ -818,24 +763,5 @@ registerActions({
     await renderDrawer(null);
     await refresh();
     toast('已删除', 'ok');
-  },
-
-  'view-screenshot': async (element) => {
-    const id = element.dataset.id;
-    try {
-      const response = await runBackend((config) => backend.screenshotBytes(config, id));
-      const blob = await response.blob();
-      const url = URL.createObjectURL(blob);
-      openModal({
-        title: `航司截图 · ${state.drawerAWB ?? ''}`,
-        subtitle: `${Math.round(blob.size / 1024)} KB`,
-        wide: true,
-        body: `<div style="text-align:center"><img src="${url}" alt="航司页面截图"
-                style="max-width:100%;border-radius:8px;border:1px solid var(--border)"></div>`,
-        footer: '<button class="btn" type="button" data-modal-close>关闭</button>',
-      });
-    } catch (error) {
-      toast(error.message, 'danger');
-    }
   },
 });

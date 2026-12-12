@@ -20,8 +20,7 @@ RUN pip install --no-cache-dir ddddocr
 WORKDIR /app
 COPY --from=build /out/arrival-tracker /app/arrival-tracker
 COPY config /app/config
-# 东航 112 需要调用 ddddocr；浏览器类适配器（160）与工作台截图需另行安装 chromium，
-# 未装时截图能力自动禁用（通知回退来源链接），只影响截图和浏览器类航司
+# 东航 112 需要调用 ddddocr；浏览器类适配器（如 160）需另行安装 chromium
 ENV APP_HOST=0.0.0.0 \
     APP_PORT=8771 \
     OCR_PYTHON=/usr/local/bin/python3

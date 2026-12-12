@@ -187,7 +187,7 @@ func resolveProxy(request map[string]any) string {
 	)
 }
 
-// ResolveProxy 导出代理解析，供截图模块复用同样的规则级代理配置。
+// ResolveProxy 导出代理解析（规则级代理配置）。
 func ResolveProxy(request map[string]any) string {
 	return resolveProxy(request)
 }

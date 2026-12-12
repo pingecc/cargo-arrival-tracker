@@ -39,7 +39,7 @@
   const PAGE = 'https://www.cathaycargo.com/en-us/track-and-trace.html';
   const API = 'https://api.cathaypacific.com/cargo-shipments/v1/tracking';
 
-  // 与 config/airlines.json（code=160）capture 步骤一致的选择器。
+  // 与 config/airlines.json（code=160）查询步骤一致的选择器。
   const AIRLINE_FIELD = 'input[id$="_airlineCodeField"]';
   const AWB_WRAPPER = '#cargo_multipillsinput--lumi .-warpper';
   const AWB_WRAPPER_ALT = '#cargo_multipillsinput--lumi .-wrapper';

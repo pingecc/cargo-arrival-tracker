@@ -58,7 +58,7 @@ function renderSetup(error = '', draft = null) {
         <div class="setup-points">
           <div class="setup-point">数据存在后端，同事之间共用一张跟踪表</div>
           <div class="setup-point">后端查不到的航司（验证码 / 滑块 / 风控），插件在浏览器里补查并回传</div>
-          <div class="setup-point">企微推送、截图、导出仍由后端统一处理</div>
+          <div class="setup-point">企微推送、导出仍由后端统一处理</div>
         </div>
         <div class="setup-foot">后端默认 http://127.0.0.1:8771；局域网填 http://&lt;服务器IP&gt;:8771</div>
       </aside>

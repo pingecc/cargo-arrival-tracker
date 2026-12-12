@@ -141,7 +141,6 @@ func TestTurkishFinalArrivalWinsOverTransit(t *testing.T) {
 	}
 }
 
-
 func TestTurkishStatusLabels(t *testing.T) {
 	cases := map[string]string{
 		"Shipment Delivered":             "已交付",

@@ -29,24 +29,6 @@
             "status": "td:nth-child(6)"
           }
         }
-      },
-      "capture": {
-        "mode": "steps",
-        "url": "https://www.aircanada.com/cargo/tracking",
-        "steps": [
-          {
-            "action": "fill",
-            "selector": "input[formcontrolname=airwayNumber]",
-            "value": "{serial}"
-          },
-          {
-            "action": "click",
-            "selector": ".loading-button-wrapper button"
-          }
-        ],
-        "wait_ms": 6000,
-        "full_page": true,
-        "timeout": 60
       }
     },
     {
@@ -67,11 +49,6 @@
             "arrival_time": "td:nth-child(1)"
           }
         }
-      },
-      "capture": {
-        "mode": "auto",
-        "wait_ms": 3000,
-        "full_page": true
       }
     },
     {
@@ -206,32 +183,6 @@
             "status": "td:nth-child(6)"
           }
         }
-      },
-      "capture": {
-        "mode": "steps",
-        "url": "https://www.cathaycargo.com/en-us/track-and-trace.html",
-        "steps": [
-          {
-            "action": "fill",
-            "selector": "input[id$=_airlineCodeField]",
-            "value": "{code}"
-          },
-          {
-            "action": "click",
-            "selector": "#cargo_multipillsinput--lumi .-warpper"
-          },
-          {
-            "action": "type",
-            "value": "{serial}"
-          },
-          {
-            "action": "click",
-            "selector": "input[type=submit].-searchbar-submit"
-          }
-        ],
-        "wait_ms": 8000,
-        "full_page": true,
-        "timeout": 60
       }
     },
     {
@@ -258,30 +209,6 @@
             "status": "td:nth-child(6)"
           }
         }
-      },
-      "capture": {
-        "mode": "steps",
-        "url": "https://cargo.koreanair.com/en/tracking",
-        "steps": [
-          {
-            "action": "fill",
-            "selector": "#edit-airline-code--3",
-            "value": "{code}"
-          },
-          {
-            "action": "fill",
-            "selector": "#edit-awb-number--3",
-            "value": "{serial}"
-          },
-          {
-            "action": "click",
-            "selector": "#edit-submit--10"
-          }
-        ],
-        "wait_ms": 6000,
-        "full_page": true,
-        "timeout": 60,
-        "fail_on_text": "ESC401"
       }
     },
     {
@@ -304,11 +231,6 @@
             "arrival_time": "td:nth-child(5)"
           }
         }
-      },
-      "capture": {
-        "mode": "auto",
-        "wait_ms": 4000,
-        "full_page": true
       }
     },
     {
@@ -352,11 +274,6 @@
             "arrival_time": "td:nth-child(5)"
           }
         }
-      },
-      "capture": {
-        "mode": "auto",
-        "wait_ms": 4000,
-        "full_page": true
       }
     },
     {
@@ -414,33 +331,6 @@
             "arrival_time": "td:nth-child(5)"
           }
         }
-      },
-      "capture": {
-        "mode": "steps",
-        "url": "https://www.brcargo.com/NEC_WEB/Tracking/QuickTracking/Index",
-        "steps": [
-          {
-            "action": "fill",
-            "selector": "#QUTR00Prefix",
-            "value": "{code}"
-          },
-          {
-            "action": "fill",
-            "selector": "#QUTR00AWBNo",
-            "value": "{serial}"
-          },
-          {
-            "action": "click",
-            "selector": "#QUTR00btnSearch"
-          },
-          {
-            "action": "wait_for",
-            "selector": "#QUTR00SearchResult"
-          }
-        ],
-        "selector": "#QUTR00SearchResult",
-        "wait_ms": 500,
-        "timeout": 60
       }
     },
     {
@@ -463,23 +353,6 @@
             "arrival_time": "td:nth-child(5)"
           }
         }
-      },
-      "capture": {
-        "mode": "steps",
-        "url": "https://cargo.xiamenair.com/Cargo/DF/QuerySearch.html",
-        "steps": [
-          {
-            "action": "eval",
-            "value": "searchGoodsTrack('{code}{serial}','XMN','YVR');"
-          },
-          {
-            "action": "wait_for",
-            "selector": "#tabGrid tr"
-          }
-        ],
-        "wait_for": "#tabGrid tr",
-        "timeout": 30,
-        "full_page": true
       }
     },
     {
@@ -500,14 +373,6 @@
             "arrival_time": "td:nth-child(5)"
           }
         }
-      },
-      "capture": {
-        "mode": "auto",
-        "autofill": false,
-        "prepare": "csair",
-        "wait_for": "#ctl00_ContentPlaceHolder1_gvCargoState",
-        "full_page": true,
-        "timeout": 240
       }
     },
     {
@@ -527,11 +392,6 @@
             "arrival_time": "td:nth-child(6)"
           }
         }
-      },
-      "capture": {
-        "mode": "auto",
-        "wait_ms": 4000,
-        "full_page": true
       }
     },
     {
@@ -560,24 +420,6 @@
             "status": "td:nth-child(6)"
           }
         }
-      },
-      "capture": {
-        "mode": "auto",
-        "url": "https://myvs.virginatlanticcargo.com/app/offerandorder/#/shipments/list?type=D&values={code}{serial}",
-        "autofill": false,
-        "steps": [
-          {
-            "action": "click_text",
-            "selector": "button",
-            "value": "Tracking Details",
-            "avoid_text": "cancelled",
-            "skip_on_absent": true
-          }
-        ],
-        "wait_for_text": "Milestones",
-        "full_page": true,
-        "wait_ms": 3000,
-        "timeout": 240
       }
     },
     {
@@ -600,14 +442,6 @@
             "arrival_time": "td:nth-child(5)"
           }
         }
-      },
-      "capture": {
-        "mode": "auto",
-        "autofill": false,
-        "prepare": "airchina",
-        "wait_for": ".waybill-result",
-        "full_page": true,
-        "timeout": 180
       }
     }
   ]

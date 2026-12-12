@@ -15,7 +15,6 @@ import (
 // PluginSettingKeys 允许读写的配置项（未知键一律忽略，避免脏数据）。
 // 插件改成「按行按钮触发」后，不再有定时复查与并发配置。
 var PluginSettingKeys = []string{
-	"localScreenshot",     // 查询时是否截图回传
 	"panelRefreshSeconds", // 面板自动刷新秒数 5–300
 }
 
@@ -68,17 +67,6 @@ func normalizePluginSetting(key string, raw any) (string, error) {
 			return "", Invalid("panelRefreshSeconds 只能是 5–300")
 		}
 		return strconv.Itoa(value), nil
-	case "localScreenshot":
-		switch typed := raw.(type) {
-		case bool:
-			return strconv.FormatBool(typed), nil
-		case string:
-			text := strings.ToLower(strings.TrimSpace(typed))
-			if text == "true" || text == "false" {
-				return text, nil
-			}
-		}
-		return "", Invalid("localScreenshot 只能是 true/false")
 	default:
 		return "", Invalid("未知配置项：%s", key)
 	}

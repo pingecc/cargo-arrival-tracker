@@ -33,8 +33,6 @@ type Rule struct {
 	Extract   map[string]any
 	SourceURL string
 	Aliases   []string
-	// Capture 航司页面截图的采集配置（mode/steps/url/selector 等）；为空时默认 auto。
-	Capture map[string]any
 }
 
 // Codes 该规则覆盖的全部航司代码（含别名）。
@@ -57,21 +55,6 @@ func (r *Rule) Public() map[string]any {
 		"extract_type": extractType,
 		"source_url":   r.SourceURL,
 		"aliases":      aliases,
-		"capture_mode": r.CaptureMode(),
-	}
-}
-
-// CaptureMode 返回截图模式：steps / auto / off；未配置时为 auto。
-func (r *Rule) CaptureMode() string {
-	if r.Capture == nil {
-		return "auto"
-	}
-	mode := strings.ToLower(strings.TrimSpace(anyval.AsString(r.Capture["mode"])))
-	switch mode {
-	case "steps", "auto", "off":
-		return mode
-	default:
-		return "auto"
 	}
 }
 
@@ -178,12 +161,6 @@ func validateEntry(entry any, index int) (*Rule, string) {
 			return nil, fmt.Sprintf("航司 %s 的 request 必须是对象，已跳过", code)
 		}
 	}
-	capture := anyval.AsMap(object["capture"])
-	if raw, exists := object["capture"]; exists && !anyval.IsEmpty(raw) {
-		if _, isObject := raw.(map[string]any); !isObject {
-			return nil, fmt.Sprintf("航司 %s 的 capture 必须是对象，已跳过", code)
-		}
-	}
 	aliases := make([]string, 0)
 	if raw, exists := object["aliases"]; exists && raw != nil {
 		list, isList := raw.([]any)
@@ -212,7 +189,6 @@ func validateEntry(entry any, index int) (*Rule, string) {
 		Extract:   extract,
 		SourceURL: strings.TrimSpace(anyval.AsString(object["source_url"])),
 		Aliases:   aliases,
-		Capture:   capture,
 	}, ""
 }
 

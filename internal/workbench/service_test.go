@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"arrivaltracker/internal/capture"
 	"arrivaltracker/internal/config"
 	"arrivaltracker/internal/model"
 	"arrivaltracker/internal/rules"
@@ -22,17 +21,6 @@ func (f *fakeQueryer) QueryManual(_ context.Context, _ string, _ int) []model.Re
 }
 func (f *fakeQueryer) Registry() *rules.Registry { return nil }
 
-type fakeCapturer struct{}
-
-func (f *fakeCapturer) Capture(_ context.Context, _ capture.Request) (*capture.Result, error) {
-	return nil, context.Canceled
-}
-func (f *fakeCapturer) RenderEvidence(_ context.Context, _ *capture.Evidence) (*capture.Result, error) {
-	return nil, context.Canceled
-}
-func (f *fakeCapturer) Available() (bool, error) { return false, context.Canceled }
-func (f *fakeCapturer) Close()                   {}
-
 func TestServiceExportListAndDeleteMany(t *testing.T) {
 	settings := &config.Settings{
 		DBPath:              filepath.Join(t.TempDir(), "workbench.db"),
@@ -40,11 +28,10 @@ func TestServiceExportListAndDeleteMany(t *testing.T) {
 		TrackingInterval:    5,
 		TrackingConcurrency: 1,
 		TrackingBatchLimit:  10,
-		CaptureEnabled:      false,
 		BaseDir:             t.TempDir(),
 	}
 	// 不 Start：避免后台 worker 与批量清除并发，测试结果更确定。
-	service, err := New(settings, &fakeQueryer{}, &fakeCapturer{})
+	service, err := New(settings, &fakeQueryer{})
 	if err != nil {
 		t.Fatalf("初始化服务失败：%v", err)
 	}
@@ -104,14 +91,13 @@ func TestServiceAddAndCheck(t *testing.T) {
 		TrackingInterval:    5,
 		TrackingConcurrency: 1,
 		TrackingBatchLimit:  10,
-		CaptureEnabled:      false,
 		BaseDir:             t.TempDir(),
 	}
 	queryer := &fakeQueryer{results: []model.Result{
 		testResult("1/2", 41, "2026-11-11 21:25", "实际", true),
 		testResult("2/2", 6, "2026-11-13 08:10", "预计", true),
 	}}
-	service, err := New(settings, queryer, &fakeCapturer{})
+	service, err := New(settings, queryer)
 	if err != nil {
 		t.Fatalf("初始化服务失败：%v", err)
 	}
@@ -156,7 +142,6 @@ func TestServiceCheckMarksNoDataSeparately(t *testing.T) {
 		TrackingInterval:    5,
 		TrackingConcurrency: 1,
 		TrackingBatchLimit:  10,
-		CaptureEnabled:      false,
 		BaseDir:             t.TempDir(),
 	}
 	queryer := &fakeQueryer{results: []model.Result{{
@@ -167,7 +152,7 @@ func TestServiceCheckMarksNoDataSeparately(t *testing.T) {
 		NoData:      true,
 		Error:       model.Str("东航未查询到运单 112-96045143 的追踪信息（请核对单号，或稍后重试）"),
 	}}}
-	service, err := New(settings, queryer, &fakeCapturer{})
+	service, err := New(settings, queryer)
 	if err != nil {
 		t.Fatalf("初始化服务失败：%v", err)
 	}

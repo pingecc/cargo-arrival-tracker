@@ -1,14 +1,10 @@
 package api
 
 import (
-	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"testing"
 )
-
-// 1x1 透明 PNG，用来验证截图回传与下载链路。
-const tinyPNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
 
 func TestWorkbenchReportExternalResult(t *testing.T) {
 	env := newWorkbenchEnv(t)
@@ -36,10 +32,6 @@ func TestWorkbenchReportExternalResult(t *testing.T) {
 				"status": "运输中", "batch_label": "2/2",
 			},
 		},
-		"screenshot_base64":       "data:image/png;base64," + tinyPNG,
-		"screenshot_content_type": "image/png",
-		"screenshot_width":        1280,
-		"screenshot_height":       900,
 	}
 	status, body = workbenchRequest(t, env, http.MethodPost,
 		"/api/workbench/shipments/888-12345678/report", "secret-token", report)
@@ -49,12 +41,11 @@ func TestWorkbenchReportExternalResult(t *testing.T) {
 
 	var response struct {
 		Outcome struct {
-			Found        bool   `json:"found"`
-			Event        string `json:"event"`
-			IsSplit      bool   `json:"is_split"`
-			Landed       bool   `json:"landed"`
-			OKCount      int    `json:"ok_count"`
-			ScreenshotID string `json:"screenshot_id"`
+			Found   bool   `json:"found"`
+			Event   string `json:"event"`
+			IsSplit bool   `json:"is_split"`
+			Landed  bool   `json:"landed"`
+			OKCount int    `json:"ok_count"`
 		} `json:"outcome"`
 		Shipment struct {
 			AWB        string `json:"awb"`
@@ -66,10 +57,6 @@ func TestWorkbenchReportExternalResult(t *testing.T) {
 			Batches    []struct {
 				FlightNo string `json:"flight_no"`
 			} `json:"batches"`
-			Screenshots []struct {
-				ID    string `json:"id"`
-				Bytes int    `json:"bytes"`
-			} `json:"screenshots"`
 		} `json:"shipment"`
 	}
 	if err := json.Unmarshal(body, &response); err != nil {
@@ -93,26 +80,6 @@ func TestWorkbenchReportExternalResult(t *testing.T) {
 	// 没有全部实际落地：落地时间取最晚的预计，口径必须是「预计」。
 	if response.Shipment.Arrival != "2026-11-11 11:30" || response.Shipment.Kind != "预计" {
 		t.Fatalf("落地口径 = %s %s", response.Shipment.Arrival, response.Shipment.Kind)
-	}
-	if response.Outcome.ScreenshotID == "" || len(response.Shipment.Screenshots) != 1 {
-		t.Fatalf("截图没有入库：%+v", response.Shipment.Screenshots)
-	}
-	if response.Shipment.Screenshots[0].Bytes == 0 {
-		t.Fatalf("截图字节数 = 0")
-	}
-
-	// 截图可以通过接口取回
-	status, image := workbenchRequest(t, env, http.MethodGet,
-		"/api/workbench/screenshots/"+response.Outcome.ScreenshotID, "secret-token", nil)
-	if status != http.StatusOK {
-		t.Fatalf("读取截图状态码 = %d：%s", status, image)
-	}
-	if len(image) == 0 {
-		t.Fatal("截图内容为空")
-	}
-	want, _ := base64.StdEncoding.DecodeString(tinyPNG)
-	if string(image) != string(want) {
-		t.Fatalf("截图内容不一致：%d 字节", len(image))
 	}
 }
 

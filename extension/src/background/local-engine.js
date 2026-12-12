@@ -1,7 +1,7 @@
 // 本地查询引擎：按需查询，由面板列表/详情里的「插件查询」按钮触发。
 //
 // 不维护「哪些航司归插件」的名单，也不跑定时任务：点哪一条查哪一条。
-// 结果（含可选截图）回传后端，由后端走正常的入库/分批/通知链路。
+// 结果回传后端，由后端走正常的入库/分批/通知链路。
 
 import { airlineForAWB, scriptsFor } from './catalog.js';
 import * as tabs from './tabs.js';
@@ -63,16 +63,7 @@ function normalizeRecords(raw) {
     }));
 }
 
-function bytesToBase64(bytes) {
-  let binary = '';
-  const chunk = 0x8000;
-  for (let index = 0; index < bytes.length; index += chunk) {
-    binary += String.fromCharCode.apply(null, bytes.subarray(index, index + chunk));
-  }
-  return btoa(binary);
-}
-
-/** 连接信息在本地；截图开关来自后端 plugin-settings。 */
+/** 连接信息在本地；插件开关来自后端 plugin-settings。 */
 async function loadEffectiveConfig() {
   const base = await loadConfig();
   let plugin = null;
@@ -81,8 +72,7 @@ async function loadEffectiveConfig() {
   } catch (error) {
     console.warn('[arrivaltracker] 读取后端插件配置失败', error.message);
   }
-  const settings = plugin?.settings ?? {};
-  return { ...base, screenshot: settings.localScreenshot !== 'false' };
+  return { ...base };
 }
 
 /** 把目录里的页面模板（{code}/{serial}/{awb}）渲染成本次查询的具体地址。 */
@@ -150,77 +140,6 @@ async function execute(awb, airline, options = {}) {
   };
 }
 
-async function captureEvidence(awb, tabId, config) {
-  if (!config.screenshot) return null;
-  const shot = tabId ? await captureTabEvidence(tabId).catch((error) => ({ error })) : { error: new Error('没有可截图的标签页') };
-  if (shot && !shot.error) return shot;
-
-  // 航司页面截图失败（验证码/弹层/页面已关）时，退到 AWBHub 截一张：
-  // AWBHub 是服务端数据渲染，通常能出一张带航班/时间的可读截图。
-  noteProgress(awb, `航司页面截图失败（${shot?.error?.message || '未知原因'}），改用 AWBHub 截图…`, 'warn');
-  const fallback = await captureAWBHubEvidence(awb).catch(() => null);
-  if (fallback && !fallback.error) return fallback;
-  noteProgress(awb, 'AWBHub 截图也失败了，本次不带截图', 'warn');
-  return { screenshot_error: `截图失败：${shot?.error?.message || '未知原因'}` };
-}
-
-/** 截某个标签页并压缩成回传格式；失败抛错。 */
-async function captureTabEvidence(tabId) {
-  const shot = await tabs.captureScreenshot(tabId, { fullPage: true, quality: 70 });
-  const compressed = await tabs.compressImage(shot.blob, { maxWidth: 1280, quality: 0.72 });
-  const buffer = new Uint8Array(await compressed.blob.arrayBuffer());
-  return {
-    screenshot_base64: bytesToBase64(buffer),
-    screenshot_content_type: compressed.blob.type || 'image/jpeg',
-    screenshot_width: compressed.width || shot.width,
-    screenshot_height: compressed.height || shot.height,
-  };
-}
-
-/** 打开 AWBHub 的对应运单页并截图（临时标签页，截完关掉）。 */
-async function captureAWBHubEvidence(awb) {
-  const targetUrl = renderAirlineUrl(AWBHUB_AIRLINE, awb);
-  const ensured = await tabs.ensureTab(AWBHUB_AIRLINE, { visible: true, url: targetUrl });
-  try {
-    // AWBHub 是前端渲染：先等航班表真的出现，否则截到的是「正在获取…」
-    const ready = await waitForAWBHubReady(ensured.tabId, 30000);
-    if (!ready) {
-      // 迟迟没数据（比如这票在 AWBHub 上就是空壳页）：仍然截一张，作为「查过但没有」的证据
-      noteProgress(awb, 'AWBHub 没有渲染出航班数据，仍截一张作为证据', 'warn');
-    }
-    return await captureTabEvidence(ensured.tabId);
-  } finally {
-    await tabs.closeTab(AWBHUB_AIRLINE).catch(() => {});
-  }
-}
-
-/** 轮询 AWBHub 页面，直到出现航班表（或明确提示没有数据）。 */
-async function waitForAWBHubReady(tabId, timeoutMs) {
-  const started = Date.now();
-  while (Date.now() - started < timeoutMs) {
-    try {
-      const [result] = await chrome.scripting.executeScript({
-        target: { tabId },
-        func: () => {
-          const tables = [...document.querySelectorAll('table')];
-          const hasFlights = tables.some((el) =>
-            /航班/.test(el.innerText || '') && /起飞时间/.test(el.innerText || ''));
-          const text = (document.body?.innerText || '').slice(0, 4000);
-          const empty = /未找到|没有找到|无此运单|暂无|无数据|not\s*found/i.test(text);
-          return { hasFlights, empty };
-        },
-      });
-      const value = result?.result;
-      // 有航班表就截；明确「没有数据」也截一张（留证：这票在 AWBHub 上确实没有）
-      if (value?.hasFlights || value?.empty) return true;
-    } catch {
-      /* 页面还在导航 */
-    }
-    await new Promise((done) => setTimeout(done, 1200));
-  }
-  return false;
-}
-
 async function reportFailure(config, awb, message) {
   try {
     await backend.report(config, awb, { ok: false, error: message, source: 'browser' });
@@ -245,20 +164,11 @@ export const AWBHUB_AIRLINE = {
   interactive: true,
 };
 
-/** 把一次查询结果截图并回传后端，同时广播给面板。 */
+/** 把一次查询结果回传后端，同时广播给面板。 */
 async function finalize(awb, airline, outcome, config) {
   running.set(airline.code, awb);
   broadcast('checking', { awb, code: airline.code, name: airline.name });
   try {
-    const evidence = outcome.ok ? await captureEvidence(awb, outcome.tabId, config) : null;
-    if (outcome.ok) {
-      if (evidence?.screenshot_base64) {
-        noteProgress(awb, `已截图 ${Math.round(evidence.screenshot_base64.length / 1024)}KB`, 'info');
-      } else {
-        noteProgress(awb, '截图未生成（可再试一次或检查插件截图权限）', 'warn');
-      }
-    }
-
     const report = {
       ok: outcome.ok,
       error: outcome.error ?? '',
@@ -266,7 +176,6 @@ async function finalize(awb, airline, outcome, config) {
       source_url: outcome.sourceUrl,
       source: 'browser',
       duration_ms: outcome.durationMs,
-      ...(evidence ?? {}),
     };
 
     let applied = null;

@@ -49,7 +49,6 @@ func newWorkbenchEnv(t *testing.T) *testEnv {
 	return newTestEnvWith(t, func(settings *config.Settings) {
 		settings.WorkbenchToken = "secret-token"
 		settings.TrackingEnabled = false
-		settings.CaptureEnabled = false
 		settings.TrackingInterval = 5
 		settings.TrackingConcurrency = 1
 	})

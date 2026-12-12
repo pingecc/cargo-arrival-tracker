@@ -292,20 +292,6 @@ export const backend = {
     });
   },
 
-  screenshot(config, awb) {
-    return request(config, `/api/workbench/shipments/${encodeURIComponent(awb)}/screenshot`, {
-      method: 'POST',
-      timeout: 180000,
-    });
-  },
-
-  screenshotBytes(config, id) {
-    return request(config, `/api/workbench/screenshots/${encodeURIComponent(id)}`, {
-      raw: true,
-      timeout: 30000,
-    });
-  },
-
   webhooks(config) {
     return request(config, '/api/workbench/webhooks', { timeout: 15000 });
   },
@@ -347,7 +333,7 @@ export const backend = {
     });
   },
 
-  /** 手动（重新）发送企微通知；后端会用最新截图。 */
+  /** 手动（重新）发送企微通知（后端只发文本，附航司来源链接）。 */
   notify(config, awb, event = 'split') {
     return request(config, `/api/workbench/shipments/${encodeURIComponent(awb)}/notify`, {
       method: 'POST', body: { event }, timeout: 20000,

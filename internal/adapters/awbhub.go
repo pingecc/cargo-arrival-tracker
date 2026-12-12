@@ -77,7 +77,7 @@ func (a *AWBHubAdapter) Close() {
 
 // AWBHubTrackURL 构造 AWBHub 的追踪页地址。
 //
-// 查询兜底和截图兜底都用同一套地址，站点换域名时只改 awbhubBaseURL。
+// 查询兜底用同一套地址，站点换域名时只改 awbhubBaseURL。
 func AWBHubTrackURL(awbNumber string) string {
 	return strings.TrimRight(awbhubBaseURL, "/") + "/zh-cn/track/" + url.PathEscape(awbNumber)
 }

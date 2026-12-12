@@ -34,7 +34,7 @@ func BrowserBinary() (string, error) {
 	return browserBinary()
 }
 
-// BrowserBinaryFor 按给定配置探测浏览器，供截图模块在测试/独立配置下复用。
+// BrowserBinaryFor 按给定配置探测浏览器，供测试/独立配置复用。
 func BrowserBinaryFor(settings *config.Settings) (string, error) {
 	if settings == nil {
 		settings = config.Get()
@@ -83,7 +83,7 @@ func BrowserBinaryFor(settings *config.Settings) (string, error) {
 // 后端被强杀（IDE 停止、任务管理器结束进程）时会留下占着用户目录的孤儿
 // Chrome，下次启动就报「Failed to get the debug url」。这里带自愈：
 // 先清掉残留的单例锁文件重试一次，仍被占用则退到本进程专用目录
-// （与截图模块 launchCaptureBrowser 同一套逻辑）。
+
 func launchChrome(binary, profileDir string, headless bool, proxyURL string) (*rod.Browser, *launcher.Launcher, error) {
 	browser, controller, err := launchChromeOnce(binary, profileDir, headless, proxyURL)
 	if err == nil {
@@ -157,7 +157,7 @@ func clearProfileSingleton(profileDir string) {
 	}
 }
 
-// LaunchChrome 启动一个本地浏览器实例，供截图模块复用同一套启动参数。
+// LaunchChrome 启动一个本地浏览器实例，复用同一套启动参数。
 func LaunchChrome(binary, profileDir string, headless bool, proxyURL string) (*rod.Browser, *launcher.Launcher, error) {
 	return launchChrome(binary, profileDir, headless, proxyURL)
 }
@@ -331,7 +331,7 @@ func (a *PlaywrightAdapter) Fetch(ctx context.Context, rule *rules.Rule, awb str
 	return &FetchResult{HTML: pageHTML, URL: finalURL, StatusCode: 200}, nil
 }
 
-// RunBrowserStep 执行一条浏览器步骤，供截图模块复用 fill/click/wait_for 等动作。
+// RunBrowserStep 执行一条浏览器步骤（fill/click/wait_for 等动作）。
 func RunBrowserStep(page *rod.Page, step map[string]any, timeout time.Duration) error {
 	return runBrowserStep(page, step, timeout)
 }
@@ -473,7 +473,7 @@ func runBrowserStep(page *rod.Page, step map[string]any, timeout time.Duration) 
 		deadline := time.Now().Add(timeout)
 		clicked := ""
 		for {
-			result, evalErr := page.Timeout(10 * time.Second).Eval(clickTextScript, selector, value, avoidText)
+			result, evalErr := page.Timeout(10*time.Second).Eval(clickTextScript, selector, value, avoidText)
 			if evalErr == nil && result != nil {
 				if text := result.Value.Str(); text != "" {
 					clicked = text

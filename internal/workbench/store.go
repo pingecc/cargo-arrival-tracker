@@ -107,8 +107,6 @@ CREATE TABLE IF NOT EXISTS workbench_notifications (
     attempts INTEGER NOT NULL DEFAULT 0,
     next_attempt_at TEXT,
     message TEXT,
-    screenshot_id TEXT,
-    screenshot_error TEXT,
     error TEXT,
     created_at TEXT NOT NULL,
     sent_at TEXT
@@ -119,20 +117,6 @@ CREATE INDEX IF NOT EXISTS idx_workbench_notifications_pending
     ON workbench_notifications(status, next_attempt_at);
 CREATE INDEX IF NOT EXISTS idx_workbench_notifications_awb
     ON workbench_notifications(awb, id DESC);
-
-CREATE TABLE IF NOT EXISTS workbench_screenshots (
-    id TEXT PRIMARY KEY,
-    awb TEXT NOT NULL,
-    path TEXT NOT NULL,
-    content_type TEXT NOT NULL,
-    width INTEGER NOT NULL DEFAULT 0,
-    height INTEGER NOT NULL DEFAULT 0,
-    bytes INTEGER NOT NULL DEFAULT 0,
-    created_at TEXT NOT NULL,
-    error TEXT
-);
-CREATE INDEX IF NOT EXISTS idx_workbench_screenshots_awb
-    ON workbench_screenshots(awb, created_at DESC);
 
 CREATE TABLE IF NOT EXISTS workbench_plugin_settings (
     key TEXT PRIMARY KEY,
@@ -310,7 +294,7 @@ func (s *Store) ListEnabledAWBs() ([]string, error) {
 	return awbs, rows.Err()
 }
 
-// GetShipment 读取一条跟踪及其批次、最近截图和通知。
+// GetShipment 读取一条跟踪及其批次和通知。
 func (s *Store) GetShipment(awb string) (*Shipment, error) {
 	row := s.db.QueryRow(`SELECT `+shipmentColumns+` FROM workbench_shipments WHERE awb = ?`, awb)
 	shipment, err := scanShipment(row)
@@ -328,11 +312,6 @@ func (s *Store) GetShipment(awb string) (*Shipment, error) {
 	if shipment.Batches == nil {
 		shipment.Batches = []Batch{}
 	}
-	screenshots, err := s.ListScreenshots(awb, 3)
-	if err != nil {
-		return nil, err
-	}
-	shipment.Screenshots = screenshots
 	notifications, err := s.ListNotifications(20, awb, "")
 	if err != nil {
 		return nil, err
@@ -510,65 +489,35 @@ func (s *Store) UpdateShipment(awb string, patch PatchShipment, now string) (*Sh
 	return s.GetShipment(awb)
 }
 
-// DeleteShipment 删除跟踪及其全部痕迹：批次、截图（连同元数据）、通知记录。
-//
-// 返回截图文件路径，由调用方负责删除磁盘文件（DB 事务提交成功后再删，避免删了文件但记录还在）。
-func (s *Store) DeleteShipment(awb string) ([]string, error) {
+// DeleteShipment 删除跟踪及其全部痕迹：批次、通知记录。
+func (s *Store) DeleteShipment(awb string) error {
 	tx, err := s.db.Begin()
 	if err != nil {
-		return nil, fmt.Errorf("开启删除事务失败：%w", err)
+		return fmt.Errorf("开启删除事务失败：%w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	paths, err := screenshotPathsInTx(tx, awb)
-	if err != nil {
-		return nil, err
-	}
 	for _, statement := range []string{
-		`DELETE FROM workbench_screenshots WHERE awb = ?`,
 		`DELETE FROM workbench_notifications WHERE awb = ?`,
 		`DELETE FROM workbench_batches WHERE awb = ?`,
 	} {
 		if _, err := tx.Exec(statement, awb); err != nil {
-			return nil, fmt.Errorf("清理提单关联数据失败：%w", err)
+			return fmt.Errorf("清理提单关联数据失败：%w", err)
 		}
 	}
 
 	result, err := tx.Exec(`DELETE FROM workbench_shipments WHERE awb = ?`, awb)
 	if err != nil {
-		return nil, fmt.Errorf("删除跟踪失败：%w", err)
+		return fmt.Errorf("删除跟踪失败：%w", err)
 	}
 	affected, _ := result.RowsAffected()
 	if affected == 0 {
-		return nil, ErrNotFound
+		return ErrNotFound
 	}
 	if err := tx.Commit(); err != nil {
-		return nil, fmt.Errorf("提交删除事务失败：%w", err)
+		return fmt.Errorf("提交删除事务失败：%w", err)
 	}
-	return paths, nil
-}
-
-// screenshotPathsInTx 取该提单截图文件路径。
-func screenshotPathsInTx(tx *sql.Tx, awb string) ([]string, error) {
-	rows, err := tx.Query(`SELECT path FROM workbench_screenshots WHERE awb = ?`, awb)
-	if err != nil {
-		return nil, fmt.Errorf("读取提单截图失败：%w", err)
-	}
-	defer func() { _ = rows.Close() }()
-	var paths []string
-	for rows.Next() {
-		var path string
-		if err := rows.Scan(&path); err != nil {
-			return nil, err
-		}
-		if strings.TrimSpace(path) != "" {
-			paths = append(paths, path)
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return paths, nil
+	return nil
 }
 
 // DueShipments 返回本轮到期的启用提单。
@@ -713,7 +662,7 @@ func (s *Store) ApplySuccess(awb string, results []model.Result, now string) (Ou
 	} else if !outcome.Enabled && outcome.Event == "split" &&
 		autoStoppedRecently(stoppedAt, autoStopOff, now) && summary.okCount > existingBatches {
 		// 时序兜底：整票先落地被自动停止，之后才查出新增批次（如厦航后到的大件批次）。
-		// 自动停止后 24 小时内发现分批增加的，仍补一次分批通知（发送时会自动补截图）。
+		// 自动停止后 24 小时内发现分批增加的，仍补一次分批通知。
 		// 手动停用（无 stopped_at / auto_stop_off=1）的不补，尊重人工决定。
 		queued, queueErr := enqueueNotifications(tx, awb, "split", fingerprint, now)
 		if queueErr != nil {
@@ -986,7 +935,7 @@ func (s *Store) PendingNotifications(now string, limit int) ([]Notification, err
 		limit = 20
 	}
 	rows, err := s.db.Query(`SELECT id, awb, event, webhook_id, webhook_name, fingerprint, status, attempts,
-        next_attempt_at, message, screenshot_id, screenshot_error, error, created_at, sent_at
+        next_attempt_at, message, error, created_at, sent_at
         FROM workbench_notifications
         WHERE status = 'pending' AND (next_attempt_at IS NULL OR next_attempt_at = '' OR next_attempt_at <= ?)
         ORDER BY id LIMIT ?`, now, limit)
@@ -1014,7 +963,7 @@ func (s *Store) ListNotifications(limit int, awbNumber, status string) ([]Notifi
 		limit = 500
 	}
 	statement := `SELECT id, awb, event, webhook_id, webhook_name, fingerprint, status, attempts,
-        next_attempt_at, message, screenshot_id, screenshot_error, error, created_at, sent_at
+        next_attempt_at, message, error, created_at, sent_at
         FROM workbench_notifications`
 	conditions := make([]string, 0, 2)
 	args := make([]any, 0, 3)
@@ -1053,7 +1002,7 @@ func (s *Store) ListNotifications(limit int, awbNumber, status string) ([]Notifi
 // GetNotification 读取一条通知。
 func (s *Store) GetNotification(id int64) (*Notification, error) {
 	row := s.db.QueryRow(`SELECT id, awb, event, webhook_id, webhook_name, fingerprint, status, attempts,
-        next_attempt_at, message, screenshot_id, screenshot_error, error, created_at, sent_at
+        next_attempt_at, message, error, created_at, sent_at
         FROM workbench_notifications WHERE id = ?`, id)
 	item, err := scanNotification(row)
 	if err == sql.ErrNoRows {
@@ -1071,37 +1020,10 @@ func (s *Store) UpdateNotificationMessage(id int64, message string) error {
 	return err
 }
 
-// SetNotificationScreenshot 绑定截图。
-func (s *Store) SetNotificationScreenshot(id int64, screenshotID string) error {
-	_, err := s.db.Exec(`UPDATE workbench_notifications SET screenshot_id = ?, screenshot_error = NULL WHERE id = ?`,
-		screenshotID, id)
-	return err
-}
-
-// SetNotificationScreenshotError 记录截图失败。
-func (s *Store) SetNotificationScreenshotError(id int64, message string) error {
-	_, err := s.db.Exec(`UPDATE workbench_notifications SET screenshot_error = ? WHERE id = ?`, message, id)
-	return err
-}
-
-// AttachScreenshotToPending 把截图绑到该票还没发出去的通知上。
-//
-// 浏览器插件查完会带上自己的截图；先用它，服务器就不必再抓一次
-// （插件接管的恰恰是服务器抓不到的那些站点）。
-func (s *Store) AttachScreenshotToPending(awbNumber, screenshotID string) error {
-	if strings.TrimSpace(screenshotID) == "" {
-		return nil
-	}
-	_, err := s.db.Exec(`UPDATE workbench_notifications SET screenshot_id = ?, screenshot_error = NULL
-        WHERE awb = ? AND status = 'pending' AND (screenshot_id IS NULL OR screenshot_id = '')`,
-		screenshotID, awbNumber)
-	return err
-}
-
 // MarkNotificationSent 标记通知已发送。
-func (s *Store) MarkNotificationSent(id int64, screenshotID *string, now string) error {
-	_, err := s.db.Exec(`UPDATE workbench_notifications SET status = 'sent', sent_at = ?, error = NULL,
-        screenshot_id = COALESCE(?, screenshot_id) WHERE id = ?`, now, nullStringPtr(screenshotID), id)
+func (s *Store) MarkNotificationSent(id int64, now string) error {
+	_, err := s.db.Exec(`UPDATE workbench_notifications SET status = 'sent', sent_at = ?, error = NULL
+        WHERE id = ?`, now, id)
 	return err
 }
 
@@ -1225,102 +1147,6 @@ func (s *Store) CountPending() (int, error) {
 	var count int
 	err := s.db.QueryRow(`SELECT COUNT(*) FROM workbench_notifications WHERE status = 'pending'`).Scan(&count)
 	return count, err
-}
-
-// InsertScreenshot 保存截图元数据。
-func (s *Store) InsertScreenshot(item Screenshot) error {
-	_, err := s.db.Exec(`INSERT INTO workbench_screenshots
-        (id, awb, path, content_type, width, height, bytes, created_at, error)
-        VALUES (?,?,?,?,?,?,?,?,?)`,
-		item.ID, item.AWB, item.Path, item.ContentType, item.Width, item.Height, item.Bytes,
-		item.CreatedAt, nullStringPtr(item.Error))
-	return err
-}
-
-// GetScreenshot 读取截图元数据。
-func (s *Store) GetScreenshot(id string) (*Screenshot, error) {
-	row := s.db.QueryRow(`SELECT id, awb, path, content_type, width, height, bytes, created_at, error
-        FROM workbench_screenshots WHERE id = ?`, id)
-	item, err := scanScreenshot(row)
-	if err == sql.ErrNoRows {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("读取截图失败：%w", err)
-	}
-	return item, nil
-}
-
-// ListScreenshots 读取某提单最近截图。
-func (s *Store) ListScreenshots(awb string, limit int) ([]Screenshot, error) {
-	if limit < 1 {
-		limit = 3
-	}
-	rows, err := s.db.Query(`SELECT id, awb, path, content_type, width, height, bytes, created_at, error
-        FROM workbench_screenshots WHERE awb = ? ORDER BY created_at DESC LIMIT ?`, awb, limit)
-	if err != nil {
-		return nil, fmt.Errorf("读取截图失败：%w", err)
-	}
-	defer rows.Close()
-	var items []Screenshot
-	for rows.Next() {
-		item, err := scanScreenshot(rows)
-		if err != nil {
-			return nil, err
-		}
-		items = append(items, *item)
-	}
-	if items == nil {
-		items = []Screenshot{}
-	}
-	return items, rows.Err()
-}
-
-// ScreenshotsToCleanup 返回超过保留数量的截图（按时间倒序保留最新 keep 条）。
-func (s *Store) ScreenshotsToCleanup(awb string, keep int) ([]Screenshot, error) {
-	if keep < 1 {
-		keep = 3
-	}
-	rows, err := s.db.Query(`SELECT id, awb, path, content_type, width, height, bytes, created_at, error
-        FROM workbench_screenshots WHERE awb = ? ORDER BY created_at DESC LIMIT -1 OFFSET ?`, awb, keep)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []Screenshot
-	for rows.Next() {
-		item, err := scanScreenshot(rows)
-		if err != nil {
-			return nil, err
-		}
-		items = append(items, *item)
-	}
-	return items, rows.Err()
-}
-
-// OldScreenshots 返回超过保留天数的截图。
-func (s *Store) OldScreenshots(before string) ([]Screenshot, error) {
-	rows, err := s.db.Query(`SELECT id, awb, path, content_type, width, height, bytes, created_at, error
-        FROM workbench_screenshots WHERE created_at < ?`, before)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []Screenshot
-	for rows.Next() {
-		item, err := scanScreenshot(rows)
-		if err != nil {
-			return nil, err
-		}
-		items = append(items, *item)
-	}
-	return items, rows.Err()
-}
-
-// DeleteScreenshot 删除截图记录（文件由调用方删除）。
-func (s *Store) DeleteScreenshot(id string) error {
-	_, err := s.db.Exec(`DELETE FROM workbench_screenshots WHERE id = ?`, id)
-	return err
 }
 
 // CleanupNotifications 删除过期/超量通知记录。
@@ -1479,19 +1305,17 @@ func scanWebhook(scanner interface{ Scan(dest ...any) error }) (*Webhook, error)
 
 func scanNotification(scanner interface{ Scan(dest ...any) error }) (*Notification, error) {
 	var (
-		item            Notification
-		webhookID       sql.NullString
-		webhookName     sql.NullString
-		fingerprint     sql.NullString
-		nextAttempt     sql.NullString
-		message         sql.NullString
-		screenshotID    sql.NullString
-		screenshotError sql.NullString
-		errorText       sql.NullString
-		sentAt          sql.NullString
+		item        Notification
+		webhookID   sql.NullString
+		webhookName sql.NullString
+		fingerprint sql.NullString
+		nextAttempt sql.NullString
+		message     sql.NullString
+		errorText   sql.NullString
+		sentAt      sql.NullString
 	)
 	err := scanner.Scan(&item.ID, &item.AWB, &item.Event, &webhookID, &webhookName, &fingerprint,
-		&item.Status, &item.Attempts, &nextAttempt, &message, &screenshotID, &screenshotError,
+		&item.Status, &item.Attempts, &nextAttempt, &message,
 		&errorText, &item.CreatedAt, &sentAt)
 	if err != nil {
 		return nil, err
@@ -1500,26 +1324,8 @@ func scanNotification(scanner interface{ Scan(dest ...any) error }) (*Notificati
 	item.WebhookName = nullableString(webhookName)
 	item.Fingerprint = nullableString(fingerprint)
 	item.Message = nullableString(message)
-	item.ScreenshotID = nullableString(screenshotID)
-	item.ScreenshotError = nullableString(screenshotError)
 	item.Error = nullableString(errorText)
 	item.SentAt = nullableString(sentAt)
-	return &item, nil
-}
-
-func scanScreenshot(scanner interface{ Scan(dest ...any) error }) (*Screenshot, error) {
-	var (
-		item     Screenshot
-		path     string
-		errorMsg sql.NullString
-	)
-	err := scanner.Scan(&item.ID, &item.AWB, &path, &item.ContentType, &item.Width, &item.Height,
-		&item.Bytes, &item.CreatedAt, &errorMsg)
-	if err != nil {
-		return nil, err
-	}
-	item.Path = path
-	item.Error = nullableString(errorMsg)
 	return &item, nil
 }
 
@@ -1565,8 +1371,8 @@ func orderBy(sortKey string) string {
 	}
 }
 
-// EnqueueManualNotification 手动补发某事件的通知（允许重复发送），有最新截图就带上。
-func (s *Store) EnqueueManualNotification(awb, event, screenshotID, now string) (int, error) {
+// EnqueueManualNotification 手动补发某事件的通知（允许重复发送）。
+func (s *Store) EnqueueManualNotification(awb, event, now string) (int, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return 0, fmt.Errorf("开启事务失败：%w", err)
@@ -1577,13 +1383,6 @@ func (s *Store) EnqueueManualNotification(awb, event, screenshotID, now string) 
 	queued, err := enqueueNotifications(tx, awb, event, fingerprint, now)
 	if err != nil {
 		return 0, err
-	}
-	if queued > 0 && strings.TrimSpace(screenshotID) != "" {
-		if _, err := tx.Exec(`UPDATE workbench_notifications SET screenshot_id = ?
-            WHERE awb = ? AND event = ? AND fingerprint = ? AND status = 'pending'`,
-			screenshotID, awb, event, fingerprint); err != nil {
-			return 0, fmt.Errorf("关联截图失败：%w", err)
-		}
 	}
 	if err := tx.Commit(); err != nil {
 		return 0, fmt.Errorf("提交通知失败：%w", err)
@@ -1639,8 +1438,8 @@ func enqueueNotifications(tx *sql.Tx, awb, event, fingerprint, now string) (int,
 }
 
 type resultSummary struct {
-	okCount     int
-	failCount   int
+	okCount   int
+	failCount int
 	// failNoData / failError 把失败再分一层：只有全部失败都是「航司暂无数据」时，
 	// 这票才算「暂无数据」，否则按查询失败处理。
 	failNoData  int

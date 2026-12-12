@@ -26,7 +26,7 @@ var embedded embed.FS
 const (
 	indexName    = "index.html"
 	assetsPrefix = "assets/"
-	// contentSecurityPolicy 只允许同源脚本/样式和图片；截图预览用 blob:。
+	// contentSecurityPolicy 只允许同源脚本/样式和图片（blob: 供下载预览用）。
 	contentSecurityPolicy = "default-src 'self'; " +
 		"img-src 'self' data: blob:; " +
 		"style-src 'self' 'unsafe-inline'; " +

@@ -37,7 +37,6 @@ export function defaultSummary() {
       queue: 0,
       in_flight: 0,
     },
-    capture: { enabled: false, headless: false, browser_available: false, error: null },
     webhooks: { total: 0, enabled: 0 },
   }
 }
@@ -76,11 +75,7 @@ export const state = {
   detail: null,
   detailLoading: false,
   detailError: '',
-  detailImage: '',
-  detailImageError: '',
-  detailImageLoading: false,
   detailSeq: 0,
-  shotBusy: false,
   /** 「立即刷新」的进度：note 只属于 refreshAwb 这一票，轮询期间 refreshPolling=true。 */
   refreshAwb: '',
   refreshPolling: false,
@@ -127,10 +122,6 @@ export const state = {
   policyMessage: '',
   policyOK: false,
   policyBusy: false,
-
-  // 截图兜底规则（只读）
-  captureInfo: null,
-  captureError: '',
 }
 
 let bannerTimer = null
@@ -269,11 +260,7 @@ export const api = {
   refreshShipment: (awb) =>
     request(`/api/workbench/shipments/${encodeURIComponent(awb)}/refresh`, { method: 'POST' }),
   refreshAll: () => request('/api/workbench/refresh', { method: 'POST', body: {} }),
-  screenshot: (awb) =>
-    request(`/api/workbench/shipments/${encodeURIComponent(awb)}/screenshot`, { method: 'POST', timeout: 160000 }),
-  screenshotBytes: (id) =>
-    request(`/api/workbench/screenshots/${encodeURIComponent(id)}`, { timeout: 30000, raw: true }),
-  // 手动（重新）发送企微通知；有最新截图会一起带上。
+  // 手动（重新）发送企微通知（只发文本，附航司来源链接）。
   notifyNow: (awb, event = 'split') =>
     request(`/api/workbench/shipments/${encodeURIComponent(awb)}/notify`, {
       method: 'POST',
@@ -310,9 +297,6 @@ export const api = {
   // 按当前默认间隔重排全部提单（历史数据收口）
   applyTrackingInterval: () =>
     request('/api/workbench/tracking-settings/apply-interval', { method: 'POST', body: {} }),
-
-  // 截图能力与兜底规则（只读，设置页展示）
-  captureSettings: () => request('/api/workbench/capture-settings'),
 
   query: (awb, signal) => request('/api/query', { method: 'POST', body: { awb }, signal, timeout: 360000 }),
   startBatch: (awbs, signal) =>
@@ -481,42 +465,6 @@ export function confirmDialog({
     layer.querySelector('[data-confirm]').focus()
   })
 }
-
-/* ------------------------------------------------------------------ 大图 */
-
-export function openImageModal(src, alt = '航司截图') {
-  const layer = document.createElement('div')
-  layer.className = 'modal-layer'
-  layer.innerHTML = `
-    <div class="modal image-modal" role="dialog" aria-modal="true" aria-label="${esc(alt)}">
-      <img src="${esc(src)}" alt="${esc(alt)}">
-      <div class="modal-actions">
-        <button type="button" class="btn btn-secondary" data-close>关闭</button>
-      </div>
-    </div>`
-  const close = () => {
-    document.removeEventListener('keydown', onKey, true)
-    layer.remove()
-  }
-  const onKey = (event) => {
-    if (event.key === 'Escape') {
-      event.preventDefault()
-      event.stopPropagation()
-      close()
-    }
-  }
-  layer.querySelector('[data-close]').addEventListener('click', close)
-  layer.addEventListener('click', (event) => {
-    if (event.target === layer) close()
-  })
-  document.addEventListener('keydown', onKey, true)
-  document.body.append(layer)
-}
-
-action('preview-image', (element) => {
-  const src = element.dataset.src
-  if (src) openImageModal(src)
-})
 
 /* ------------------------------------------------------------------ 右键菜单 */
 

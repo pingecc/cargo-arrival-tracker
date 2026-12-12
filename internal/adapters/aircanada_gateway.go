@@ -236,7 +236,7 @@ func acLandedArrivalTime(events []acEvent, destination string) string {
 	return best
 }
 
-// acLandedRecords 落地但分批信息不全时的整票记录：有落地时间，分批留给截图/人工核对。
+// acLandedRecords 落地但分批信息不全时的整票记录：有落地时间，分批留给人工核对。
 func acLandedRecords(
 	origin, destination, arrival string,
 	milestones []map[string]any,

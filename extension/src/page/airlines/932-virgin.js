@@ -17,7 +17,7 @@
 //   三个接口都必须带 app-id: OO002 与 x-tenant: VS（缺了会被网关判 500）。
 //
 // 接口复刻失败时（网关改版 / 风控）退化为解析 DOM 文本：先点「Tracking Details」
-// 展开（对应 config/airlines.json 里 capture.steps 的 click_text），等 'Milestones'
+// 展开明细，等 'Milestones'
 // 出现，再把页面上的时间行拼成事件反推落地时间——这条兜底路径没有真实报文可验证，
 // 解析规则写在注释里，联调时优先确认的是接口路径。
 //
@@ -742,7 +742,7 @@
   const DOM_STATION = /\b[A-Z]{3}\b/;
   const DOM_FLIGHT = /\b([A-Z]{2})\s?-?(\d{3,4})\b/;
 
-  /** 点「Tracking Details」展开明细（config capture.steps 的做法：找不到就跳过）。 */
+  /** 点「Tracking Details」展开明细（找不到就跳过）。 */
   async function expandTrackingDetails(ctx) {
     const attempts = [
       { tag: 'button', avoid: 'cancelled' },
@@ -827,7 +827,7 @@
     const expanded = await expandTrackingDetails(ctx);
     if (!expanded) ctx.report('维珍页面上没有找到「Tracking Details」按钮，按当前页面解析', 'warn');
 
-    // capture 里的 wait_for_text 'Milestones'
+    // 等页面文本出现 'Milestones'
     try {
       await ctx.dom.waitForText('Milestones', { timeout: 30000 });
     } catch {

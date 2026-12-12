@@ -8,13 +8,10 @@ import (
 	"arrivaltracker/internal/config"
 )
 
-const tinyPNGBase64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
-
 func TestWorkbenchNotifyNow(t *testing.T) {
 	env := newTestEnvWith(t, func(settings *config.Settings) {
 		settings.WorkbenchToken = "secret-token"
 		settings.TrackingEnabled = false
-		settings.CaptureEnabled = false
 	})
 
 	if status, body := workbenchRequest(t, env, http.MethodPost, "/api/workbench/webhooks", "secret-token", map[string]any{
@@ -29,7 +26,7 @@ func TestWorkbenchNotifyNow(t *testing.T) {
 		t.Fatalf("新增提单 = %d：%s", status, body)
 	}
 
-	// 先回传一次分批结果 + 截图（插件链路），让该票有一张最新截图
+	// 先回传一次分批结果（插件链路）
 	report := map[string]any{
 		"ok":     true,
 		"source": "browser",
@@ -39,32 +36,26 @@ func TestWorkbenchNotifyNow(t *testing.T) {
 			{"flight_no": "AC008/AC114", "origin": "HKG", "destination": "YYZ", "batch_label": "2/2",
 				"pieces": 60, "arrival_time": "2026-11-21 01:28", "arrival_kind": "实际", "status": "已到达"},
 		},
-		"screenshot_base64":       tinyPNGBase64,
-		"screenshot_content_type": "image/png",
 	}
 	if status, body := workbenchRequest(t, env, http.MethodPost, "/api/workbench/shipments/888-12345678/report", "secret-token", report); status != http.StatusOK {
 		t.Fatalf("回传结果 = %d：%s", status, body)
 	}
 
-	// 手动重新通知：应入队，并带上最新截图
+	// 手动重新通知：应入队
 	status, body := workbenchRequest(t, env, http.MethodPost, "/api/workbench/shipments/888-12345678/notify", "secret-token",
 		map[string]any{"event": "split"})
 	if status != http.StatusOK {
 		t.Fatalf("补发通知 = %d：%s", status, body)
 	}
 	var first struct {
-		Queued       int    `json:"queued"`
-		Event        string `json:"event"`
-		ScreenshotID string `json:"screenshot_id"`
+		Queued int    `json:"queued"`
+		Event  string `json:"event"`
 	}
 	if err := json.Unmarshal(body, &first); err != nil {
 		t.Fatalf("解析补发结果失败：%v", err)
 	}
 	if first.Queued != 1 || first.Event != "split" {
 		t.Fatalf("补发结果 = %+v", first)
-	}
-	if first.ScreenshotID == "" {
-		t.Fatalf("有截图时应带上最新截图：%+v", first)
 	}
 
 	// 再点一次：允许重复发送
@@ -88,7 +79,6 @@ func TestWorkbenchNotifyNowNotFound(t *testing.T) {
 	env := newTestEnvWith(t, func(settings *config.Settings) {
 		settings.WorkbenchToken = "secret-token"
 		settings.TrackingEnabled = false
-		settings.CaptureEnabled = false
 	})
 	status, _ := workbenchRequest(t, env, http.MethodPost, "/api/workbench/shipments/999-00000000/notify", "secret-token",
 		map[string]any{"event": "split"})

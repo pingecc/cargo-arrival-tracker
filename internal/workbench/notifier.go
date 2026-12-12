@@ -3,9 +3,6 @@ package workbench
 import (
 	"bytes"
 	"context"
-	"crypto/md5"
-	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -18,10 +15,7 @@ import (
 	"arrivaltracker/internal/config"
 )
 
-const (
-	wecomMaxImageBytes = 2 << 20
-	wecomMinInterval   = 3 * time.Second
-)
+const wecomMinInterval = 3 * time.Second
 
 // Notifier 企微群机器人发送器。
 type Notifier struct {
@@ -97,31 +91,6 @@ func (n *Notifier) SendMarkdown(ctx context.Context, webhook *Webhook, content s
 	payload := map[string]any{
 		"msgtype":  "markdown",
 		"markdown": map[string]string{"content": content},
-	}
-	return n.post(ctx, webhook, payload)
-}
-
-// SendImage 发送图片消息（base64 + md5）。
-func (n *Notifier) SendImage(ctx context.Context, webhook *Webhook, data []byte) error {
-	if webhook == nil {
-		return fmt.Errorf("webhook 不存在")
-	}
-	if len(data) == 0 {
-		return fmt.Errorf("截图为空")
-	}
-	if len(data) > wecomMaxImageBytes {
-		return fmt.Errorf("截图超过企微 2MB 限制")
-	}
-	if err := n.ValidateURL(webhook.URL); err != nil {
-		return err
-	}
-	sum := md5.Sum(data)
-	payload := map[string]any{
-		"msgtype": "image",
-		"image": map[string]string{
-			"base64": base64.StdEncoding.EncodeToString(data),
-			"md5":    hex.EncodeToString(sum[:]),
-		},
 	}
 	return n.post(ctx, webhook, payload)
 }

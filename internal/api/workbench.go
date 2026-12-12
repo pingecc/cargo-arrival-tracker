@@ -12,7 +12,6 @@ import (
 	"strings"
 
 	"arrivaltracker/internal/awb"
-	"arrivaltracker/internal/capture"
 	"arrivaltracker/internal/workbench"
 )
 
@@ -30,7 +29,6 @@ func (s *Server) registerWorkbenchRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/workbench/shipments/{awb}/manual-check", s.handleWorkbenchManualCheck)
 	// 浏览器插件把「后端查不到的航司」的结果回传进来，走同一套入库/通知链路。
 	mux.HandleFunc("POST /api/workbench/shipments/{awb}/report", s.handleWorkbenchReport)
-	mux.HandleFunc("POST /api/workbench/shipments/{awb}/screenshot", s.handleWorkbenchScreenshot)
 	mux.HandleFunc("POST /api/workbench/shipments/{awb}/preview", s.handleWorkbenchPreview)
 	mux.HandleFunc("POST /api/workbench/shipments/{awb}/notify", s.handleWorkbenchNotify)
 	mux.HandleFunc("POST /api/workbench/refresh", s.handleWorkbenchRefresh)
@@ -40,7 +38,6 @@ func (s *Server) registerWorkbenchRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/workbench/webhooks/{id}", s.handleWorkbenchWebhookDelete)
 	mux.HandleFunc("POST /api/workbench/webhooks/{id}/test", s.handleWorkbenchWebhookTest)
 	mux.HandleFunc("GET /api/workbench/notifications", s.handleWorkbenchNotifications)
-	mux.HandleFunc("GET /api/workbench/screenshots/{id}", s.handleWorkbenchScreenshotFile)
 	mux.HandleFunc("GET /api/workbench/plugin-settings", s.handlePluginSettings)
 	mux.HandleFunc("PUT /api/workbench/plugin-settings", s.handlePluginSettingsSave)
 	// 轮询/通知策略：设置页可改，保存后立即生效（不需要重启）。
@@ -49,8 +46,6 @@ func (s *Server) registerWorkbenchRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/workbench/tracking-settings/reset", s.handleTrackingSettingsReset)
 	// 按当前默认间隔重排全部提单（历史数据收口用）。
 	mux.HandleFunc("POST /api/workbench/tracking-settings/apply-interval", s.handleTrackingIntervalApply)
-	// 截图能力与兜底规则（设置页展示用，只读）。
-	mux.HandleFunc("GET /api/workbench/capture-settings", s.handleCaptureSettings)
 }
 
 func (s *Server) workbenchAuth(next http.Handler) http.Handler {
@@ -216,7 +211,7 @@ func (s *Server) handleWorkbenchDelete(writer http.ResponseWriter, request *http
 }
 
 // handleWorkbenchDeleteMany 批量清除跟踪：前端勾选多条后调用。
-// 与单条删除一致，截图文件一并删除，历史通知记录保留。
+// 与单条删除一致，历史通知记录保留。
 func (s *Server) handleWorkbenchDeleteMany(writer http.ResponseWriter, request *http.Request) {
 	service := s.workbenchOrError(writer)
 	if service == nil {
@@ -296,7 +291,7 @@ func (s *Server) handleWorkbenchManualCheck(writer http.ResponseWriter, request 
 
 // handleWorkbenchReport 接收浏览器插件回传的查询结果。
 //
-// 请求体：{"ok":true,"records":[{...}],"source_url":"…","screenshot_base64":"…"}
+// 请求体：{"ok":true,"records":[{...}],"source_url":"…"}
 // 失败时：{"ok":false,"error":"失败原因"}（同样入库，面板能看到最近错误）。
 func (s *Server) handleWorkbenchReport(writer http.ResponseWriter, request *http.Request) {
 	service := s.workbenchOrError(writer)
@@ -349,20 +344,6 @@ func (s *Server) handleWorkbenchRefresh(writer http.ResponseWriter, request *htt
 	}
 	queued, skipped := service.Refresh(raws)
 	writeJSON(writer, http.StatusAccepted, map[string]any{"queued": queued, "skipped": skipped})
-}
-
-func (s *Server) handleWorkbenchScreenshot(writer http.ResponseWriter, request *http.Request) {
-	service := s.workbenchOrError(writer)
-	if service == nil {
-		return
-	}
-	canonical := awb.Canonicalize(request.PathValue("awb"))
-	screenshot, err := service.Screenshot(request.Context(), canonical)
-	if err != nil {
-		s.writeWorkbenchError(writer, err)
-		return
-	}
-	writeJSON(writer, http.StatusOK, screenshot)
 }
 
 func (s *Server) handleWorkbenchPreview(writer http.ResponseWriter, request *http.Request) {
@@ -516,28 +497,6 @@ func (s *Server) handleWorkbenchNotifications(writer http.ResponseWriter, reques
 	writeJSON(writer, http.StatusOK, map[string]any{"items": items, "count": len(items)})
 }
 
-func (s *Server) handleWorkbenchScreenshotFile(writer http.ResponseWriter, request *http.Request) {
-	service := s.workbenchOrError(writer)
-	if service == nil {
-		return
-	}
-	data, contentType, err := service.ScreenshotBytes(request.PathValue("id"))
-	if err != nil {
-		s.writeWorkbenchError(writer, err)
-		return
-	}
-	if contentType == "" {
-		contentType = "image/jpeg"
-	}
-	writer.Header().Set("Content-Type", contentType)
-	writer.Header().Set("Cache-Control", "no-store")
-	writer.Header().Set("Content-Disposition", `inline; filename="screenshot.jpg"`)
-	writer.WriteHeader(http.StatusOK)
-	if _, err := writer.Write(data); err != nil {
-		log.Printf("写出截图失败：%v", err)
-	}
-}
-
 // handlePluginSettings 读取插件配置 + 后端认定「由插件接管」的前缀。
 func (s *Server) handlePluginSettings(writer http.ResponseWriter, _ *http.Request) {
 	service := s.workbenchOrError(writer)
@@ -625,11 +584,6 @@ func (s *Server) handleTrackingIntervalApply(writer http.ResponseWriter, _ *http
 		return
 	}
 	writeJSON(writer, http.StatusOK, map[string]any{"changed": changed, "view": service.PolicyView()})
-}
-
-// handleCaptureSettings 返回截图能力、兜底顺序与判定规则（只读，给设置页展示）。
-func (s *Server) handleCaptureSettings(writer http.ResponseWriter, _ *http.Request) {
-	writeJSON(writer, http.StatusOK, capture.Describe(s.Settings))
 }
 
 // decodeJSONBodyInto 把请求体解码进指定结构（限长），空体视为错误。

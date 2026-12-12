@@ -44,7 +44,6 @@ const rawShipment = {
       arrival_kind: '预计', status: '运输中', fetched_at: '2026-11-17 21:35:00', ok: false, error: '无数据',
     },
   ],
-  screenshots: [{ id: 's1', awb: '180-65710223', content_type: 'image/png', width: 1280, height: 900, bytes: 2048, created_at: '2026-11-17 21:35:00' }],
 };
 
 test('后端提单映射到面板形态', () => {
@@ -62,7 +61,6 @@ test('后端提单映射到面板形态', () => {
   assert.equal(shipment.batches[0].batchLabel, '1/2');
   assert.equal(shipment.batches[0].flightNo, 'KE8314');
   assert.equal(shipment.batches[1].ok, false);
-  assert.equal(shipment.screenshots[0].id, 's1');
 });
 
 test('状态与落地口径沿用 go 版语义', () => {
@@ -105,11 +103,10 @@ test('webhook 与通知映射', () => {
 
   const notification = mapNotification({
     id: 3, awb: '180-65710223', event: 'split', webhook_name: '落地群',
-    status: 'sent', attempts: 1, screenshot_id: 's1', sent_at: '2026-11-17 21:31:00',
+    status: 'sent', attempts: 1, sent_at: '2026-11-17 21:31:00',
   });
   assert.equal(notification.status, 'sent');
   assert.equal(notification.webhookName, '落地群');
-  assert.equal(notification.screenshotId, 's1');
 });
 
 test('新增结果映射', () => {

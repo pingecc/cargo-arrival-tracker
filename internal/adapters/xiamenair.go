@@ -379,7 +379,7 @@ func buildXiamenAirRecords(payload map[string]any, arrivalTZ string) []map[strin
 				}
 			}
 			records = append(records, map[string]any{
-				"flight_no":      flightNo,
+				"flight_no": flightNo,
 				"origin": strings.ToUpper(firstNonEmpty(
 					anyval.AsString(row["SAIRPORTEName"]), anyval.AsString(row["SAIRPORT1"]))),
 				"destination": strings.ToUpper(firstNonEmpty(
@@ -395,7 +395,7 @@ func buildXiamenAirRecords(payload map[string]any, arrivalTZ string) []map[strin
 		}
 		for batchIndex, batch := range batches {
 			records = append(records, map[string]any{
-				"flight_no":      batch.Flight,
+				"flight_no": batch.Flight,
 				"origin": strings.ToUpper(firstNonEmpty(
 					anyval.AsString(row["SAIRPORTEName"]), anyval.AsString(row["SAIRPORT1"]))),
 				"destination": strings.ToUpper(firstNonEmpty(

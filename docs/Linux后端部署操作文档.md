@@ -100,7 +100,7 @@ sudo chown arrival:arrival /opt/arrival-tracker/arrival-tracker
 sudo systemctl start arrival-tracker
 
 # ④ 备份：只备两样
-#   /opt/arrival-tracker/data/         （数据库 + 截图）
+#   /opt/arrival-tracker/data/         （数据库）
 #   /etc/arrival-tracker/env           （配置）
 ```
 
@@ -115,7 +115,7 @@ journalctl -u arrival-tracker --since today --no-pager
 journalctl -u arrival-tracker --since today --no-pager > /tmp/at.log   # 导出
 
 # 只看关键链路 / 某一票
-journalctl -u arrival-tracker -f | grep -E '\[跟踪\]|\[截图\]|\[通知\]'
+journalctl -u arrival-tracker -f | grep -E '\[跟踪\]|\[通知\]'
 journalctl -u arrival-tracker --since today --no-pager | grep 014-24865153
 ```
 
@@ -125,7 +125,6 @@ journalctl -u arrival-tracker --since today --no-pager | grep 014-24865153
 已加载 20 条航司规则
 [跟踪] 定时轮询已启动，扫描节拍 30 秒，间隔 30 分钟，并发 2
 [跟踪] 014-24865153 更新成功：2 行，分批=true，落地=false
-[截图] 014-24865153 页面没有结果：…（https://…）画面：…
 [通知] 014-24865153 -> 海外渠道部分批群 发送成功（split）
 ```
 
@@ -136,14 +135,12 @@ journalctl -u arrival-tracker --since today --no-pager | grep 014-24865153
 | `Package 'chromium' has no installation candidate`                        | Ubuntu 已改 snap 包，按第 4 节 ① 装 `google-chrome-stable`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | 服务器本机 `curl` 通，别的电脑打不开                                      | 防火墙/安全组没放行 8771（见 §3 开放端口）                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | 页面一直「未连接」                                                        | 令牌不对，或 `curl -sS http://127.0.0.1:8771/api/health` 不通（看 `journalctl`）                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| 截图 `browser_available=false`                                            | 浏览器没装：`google-chrome --version` 应为有输出                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| 截图 `Access Denied` / `ERR_TIMED_OUT`                                    | 站点风控或出口网络不通：在 `/etc/arrival-tracker/env` 加 `PROXY_URL=http://代理IP:7890` 后重启                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | 日志 `x509: certificate signed by unknown authority`（如 079 菲律宾航空） | 站点只发了叶子证书、没发中间证书，服务器根证书库里找不到签发者。补装中间证书：`sudo curl -fsSL http://crt.sectigo.com/CorporationServiceCompanyRSADVSSLCA2.crt -o /tmp/pal.der && sudo openssl x509 -inform DER -in /tmp/pal.der -out /usr/local/share/ca-certificates/pal-intermediate.crt && sudo update-ca-certificates && sudo systemctl restart arrival-tracker`（也可直接用随包提供的 `pal-intermediate.pem` 拷成 `.crt`）。验证：`curl -sS -o /dev/null -w '%{http_code}\n' https://cargo.pal.com.ph/` 不再是 000。仍不行才在该航司规则里加 `"verify": false` |
 | 日志 `Missing X server or $DISPLAY`、`Failed to get the debug url`        | 浏览器类航司（999/086/235 等）在无桌面服务器上被以“有头”方式启动。装虚拟显示：`apt install -y xvfb`，再把启动命令包一层 `xvfb-run`：`sudo mkdir -p /etc/systemd/system/arrival-tracker.service.d` 后写入 `override.conf`（`[Service]` / `ExecStart=` / `ExecStart=/usr/bin/xvfb-run -a -s "-screen 0 1440x900x24" /opt/arrival-tracker/arrival-tracker`），`daemon-reload` 后重启                                                                                                                                                                                    |
 | 东航 112 一直失败                                                         | `curl -sS http://127.0.0.1:8771/api/ocr` 看 `ok`/`error`；多半是 `OCR_PYTHON` 指错 python                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | 换二进制报 `Text file busy`                                               | 先 `systemctl stop arrival-tracker`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 
-配置项（端口、令牌、并发、截图、代理）都在 `/etc/arrival-tracker/env`，改完 `sudo systemctl restart arrival-tracker`。
+配置项（端口、令牌、并发、代理）都在 `/etc/arrival-tracker/env`，改完 `sudo systemctl restart arrival-tracker`。
 轮询间隔/通知重试这类参数在网页「设置 → 轮询设置」里改，保存即生效，不用重启。
 
 ## 7. 一键部署（Windows + WSL，日常改完代码用这个）
@@ -198,5 +195,5 @@ wsl -e bash tools/wsl-deploy.sh --skip-build --yes
 wsl -e bash tools/wsl-deploy.sh --rollback
 ```
 
-> 注意：`data/`（history.db、浏览器 profile、截图）永远不会被覆盖，只备份 `history.db`；
+> 注意：`data/`（history.db、浏览器 profile）永远不会被覆盖，只备份 `history.db`；
 > 升级只换 `/opt/arrival-tracker/arrival-tracker` 这一个文件。

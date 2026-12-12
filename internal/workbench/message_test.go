@@ -18,13 +18,13 @@ func TestBuildMessageSplit(t *testing.T) {
 			{BatchLabel: stringPointer("2/2"), Pieces: intPointer(6), ArrivalTime: stringPointer("2026-11-13 08:10"), ArrivalKind: stringPointer("预计"), OK: true},
 		},
 	}
-	message := BuildMessage(shipment, "split", true)
+	message := BuildMessage(shipment, "split")
 	for _, expected := range []string{
 		"**160-19553936 分批落地**",
 		"总箱数：47件",
 		"第一批（41件）实际到达时间：2026-11-11 21:25",
 		"第二批（6件）预计到达时间：2026-11-13 08:10",
-		"航司截图：见下一条图片消息",
+		"航司来源：[查看航司页面](https://www.cathaycargo.com/en-us/track-and-trace.html)",
 	} {
 		if !strings.Contains(message, expected) {
 			t.Errorf("消息缺少 %q：\n%s", expected, message)
@@ -43,9 +43,9 @@ func TestBuildMessageFallback(t *testing.T) {
 			{BatchLabel: stringPointer("1/2"), ArrivalTime: stringPointer("2026-11-12 09:19"), ArrivalKind: stringPointer("实际"), OK: true},
 		},
 	}
-	message := BuildMessage(shipment, "split", false)
-	if !strings.Contains(message, "查看航司来源") || !strings.Contains(message, "自动截图失败") {
-		t.Fatalf("截图失败应回退来源链接：\n%s", message)
+	message := BuildMessage(shipment, "split")
+	if !strings.Contains(message, "查看航司页面") {
+		t.Fatalf("应附航司来源链接：\n%s", message)
 	}
 }
 
@@ -60,7 +60,7 @@ func TestBuildMessageTruncatesBatches(t *testing.T) {
 			OK:          true,
 		})
 	}
-	message := BuildMessage(shipment, "split", false)
+	message := BuildMessage(shipment, "split")
 	if strings.Count(message, "第") > 11 {
 		t.Fatalf("应截断到 10 批：\n%s", message)
 	}
@@ -79,7 +79,7 @@ func TestBuildMessageLimitsBytes(t *testing.T) {
 			OK:          true,
 		})
 	}
-	message := BuildMessage(shipment, "split", false)
+	message := BuildMessage(shipment, "split")
 	if len(message) > maxMessageBytes+4 {
 		t.Fatalf("消息过长：%d", len(message))
 	}

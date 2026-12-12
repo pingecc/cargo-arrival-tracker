@@ -5,7 +5,7 @@
 import {
   state, call, runBackend, backend, updateConfig, requestBackendPermission,
   icon, esc, toast, registerActions, emit, normalizeBaseUrl,
-  savePluginSettings, pluginNumber, pluginBool, loadPluginSettings,
+  savePluginSettings, pluginNumber, loadPluginSettings,
 } from './core.js';
 
 let host = null;
@@ -52,20 +52,11 @@ function backendPanel() {
 }
 
 function pluginPanel() {
-  const screenshot = pluginBool('localScreenshot', true);
   const refresh = pluginNumber('panelRefreshSeconds', 15);
   return `
     <div class="panel">
       <h3>插件运行参数</h3>
       <p>保存在后端，换电脑/同事之间共用一份。</p>
-      <div class="setting-row">
-        <div class="setting-text"><strong>查询时截图</strong><span>「插件查询」时把航司页面截图一起回传后端</span></div>
-        <label class="switch">
-          <input type="checkbox" ${screenshot ? 'checked' : ''}
-                 data-change-action="plugin-setting" data-key="localScreenshot">
-          <span class="track"></span>
-        </label>
-      </div>
       <div class="setting-row">
         <div class="setting-text"><strong>面板自动刷新</strong><span>打开面板时的轮询间隔</span></div>
         <select class="select" data-change-action="plugin-setting" data-key="panelRefreshSeconds">
@@ -90,7 +81,7 @@ function aboutPanel() {
   return `
     <div class="panel">
       <h3>关于</h3>
-      <p>插件只做「后端查不到时，用你的浏览器补查一次」；跟踪表、通知、截图、导出都在后端。</p>
+      <p>插件只做「后端查不到时，用你的浏览器补查一次」；跟踪表、通知、导出都在后端。</p>
       <div class="setting-row">
         <div class="setting-text"><strong>插件版本</strong><span>${esc(chrome.runtime.getManifest().version_name || chrome.runtime.getManifest().version)}</span></div>
       </div>

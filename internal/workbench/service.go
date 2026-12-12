@@ -3,18 +3,13 @@ package workbench
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
-	"arrivaltracker/internal/anyval"
 	"arrivaltracker/internal/awb"
-	"arrivaltracker/internal/capture"
 	"arrivaltracker/internal/config"
 	"arrivaltracker/internal/model"
 	"arrivaltracker/internal/rules"
@@ -27,20 +22,11 @@ type Queryer interface {
 	Registry() *rules.Registry
 }
 
-// Capturer 工作台需要的截图能力（capture.Capturer 满足）。
-type Capturer interface {
-	Capture(ctx context.Context, request capture.Request) (*capture.Result, error)
-	RenderEvidence(ctx context.Context, evidence *capture.Evidence) (*capture.Result, error)
-	Available() (bool, error)
-	Close()
-}
-
-// Service 工作台编排：存储、轮询、通知和截图。
+// Service 工作台编排：存储、轮询与通知。
 type Service struct {
 	settings *config.Settings
 	store    *Store
 	queryer  Queryer
-	capturer Capturer
 	notifier *Notifier
 
 	ctx    context.Context
@@ -60,7 +46,7 @@ type Service struct {
 }
 
 // New 初始化工作台；此时尚未启动轮询。
-func New(settings *config.Settings, queryer Queryer, capturer Capturer) (*Service, error) {
+func New(settings *config.Settings, queryer Queryer) (*Service, error) {
 	if settings == nil {
 		settings = config.Get()
 	}
@@ -76,9 +62,6 @@ func New(settings *config.Settings, queryer Queryer, capturer Capturer) (*Servic
 	if settings.TrackingBatchLimit < 1 {
 		settings.TrackingBatchLimit = 20
 	}
-	if settings.CaptureTimeout <= 0 {
-		settings.CaptureTimeout = 45
-	}
 	store, err := Open(settings.DBPath)
 	if err != nil {
 		return nil, err
@@ -91,7 +74,6 @@ func New(settings *config.Settings, queryer Queryer, capturer Capturer) (*Servic
 		settings:      settings,
 		store:         store,
 		queryer:       queryer,
-		capturer:      capturer,
 		notifier:      NewNotifier(settings),
 		queue:         make(chan string, 256),
 		policyChanged: make(chan struct{}, 1),
@@ -139,9 +121,6 @@ func (s *Service) Close() {
 		s.cancel()
 	}
 	s.wg.Wait()
-	if s.capturer != nil {
-		s.capturer.Close()
-	}
 	if s.store != nil {
 		_ = s.store.Close()
 	}
@@ -228,24 +207,7 @@ func (s *Service) Get(awbNumber string) (*Shipment, error) {
 		return nil, ErrNotFound
 	}
 	_, shipment.Checking = s.inflight.Load(awbNumber)
-	s.pruneMissingScreenshots(shipment)
 	return shipment, nil
-}
-
-// pruneMissingScreenshots 截图文件在磁盘上已不存在时（目录被外部清理、
-// 数据库来自备份等），把失效记录过滤掉并顺手从库里删除，避免详情页
-// 永远加载失败。至少保留一条元数据，便于页面提示「可重新截图」。
-func (s *Service) pruneMissingScreenshots(shipment *Shipment) {
-	kept := shipment.Screenshots[:0]
-	for _, item := range shipment.Screenshots {
-		if _, err := os.Stat(item.Path); err == nil {
-			kept = append(kept, item)
-			continue
-		}
-		log.Printf("[截图] %s 的截图文件已丢失（%s），清理失效记录", shipment.AWB, item.Path)
-		_ = s.store.DeleteScreenshot(item.ID)
-	}
-	shipment.Screenshots = kept
 }
 
 // ExportList 按当前搜索/筛选条件读取全部跟踪（导出用，不分页）。
@@ -268,7 +230,7 @@ func (s *Service) ExportList(filter ListFilter, limit int) ([]Shipment, error) {
 }
 
 // DeleteMany 批量清除跟踪（勾选后一次性删除），返回实际删除与已不存在的提单号。
-// 与单条删除一致：截图文件、截图记录、通知记录、批次一起删除。
+// 与单条删除一致：通知记录、批次一起删除。
 func (s *Service) DeleteMany(raws []string) (DeleteResult, error) {
 	result := DeleteResult{Deleted: []string{}, Missing: []string{}}
 	if len(raws) > 500 {
@@ -281,15 +243,13 @@ func (s *Service) DeleteMany(raws []string) (DeleteResult, error) {
 			continue
 		}
 		seen[canonical] = true
-		paths, err := s.store.DeleteShipment(canonical)
-		if err != nil {
+		if err := s.store.DeleteShipment(canonical); err != nil {
 			if errors.Is(err, ErrNotFound) {
 				result.Missing = append(result.Missing, canonical)
 				continue
 			}
 			return result, err
 		}
-		removeScreenshotFiles(paths)
 		result.Deleted = append(result.Deleted, canonical)
 	}
 	if len(result.Deleted) == 0 && len(result.Missing) == 0 {
@@ -313,27 +273,13 @@ func (s *Service) Update(awbNumber string, patch PatchShipment) (*Shipment, erro
 	return updated, nil
 }
 
-// Delete 删除跟踪：截图文件、截图记录、通知记录、批次一起清掉。
+// Delete 删除跟踪：通知记录、批次一起清掉。
 func (s *Service) Delete(awbNumber string) error {
-	paths, err := s.store.DeleteShipment(awbNumber)
-	if err != nil {
+	if err := s.store.DeleteShipment(awbNumber); err != nil {
 		return err
 	}
-	removeScreenshotFiles(paths)
-	log.Printf("[跟踪] 已删除 %s 及其截图 %d 张、通知记录", awbNumber, len(paths))
+	log.Printf("[跟踪] 已删除 %s 及其通知记录", awbNumber)
 	return nil
-}
-
-// removeScreenshotFiles 删除截图磁盘文件（文件已不在时忽略）。
-func removeScreenshotFiles(paths []string) {
-	for _, path := range paths {
-		if strings.TrimSpace(path) == "" {
-			continue
-		}
-		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-			log.Printf("[截图] 删除截图文件失败（%s）：%v", path, err)
-		}
-	}
 }
 
 // usesBrowserAgent 该票是否交给浏览器插件查询（TRACKING_SKIP_PREFIXES）。
@@ -443,16 +389,7 @@ func (s *Service) Summary() (Summary, error) {
 	state.LastTickAt = s.lastTick
 	s.stateMu.Unlock()
 
-	captureState := CaptureStatus{Enabled: s.settings.CaptureEnabled, Headless: s.settings.CaptureHeadless}
-	if s.capturer != nil {
-		available, captureErr := s.capturer.Available()
-		captureState.BrowserAvailable = available
-		if captureErr != nil {
-			message := captureErr.Error()
-			captureState.Error = &message
-		}
-	}
-	return Summary{Counts: counts, Tracking: state, Capture: captureState, Webhooks: webhooks}, nil
+	return Summary{Counts: counts, Tracking: state, Webhooks: webhooks}, nil
 }
 
 // Webhooks 读取 webhook 列表。
@@ -542,132 +479,13 @@ func (s *Service) Notifications(limit int, awbNumber, status string) ([]Notifica
 	return s.store.ListNotifications(limit, awbNumber, status)
 }
 
-// Screenshot 手动截取某票的航司页面。
-func (s *Service) Screenshot(ctx context.Context, awbNumber string) (*Screenshot, error) {
-	shipment, err := s.Get(awbNumber)
-	if err != nil {
-		return nil, err
-	}
-	if shipment == nil {
-		return nil, ErrNotFound
-	}
-	if s.capturer == nil {
-		return nil, Invalid("截图未启用")
-	}
-	rule := s.ruleFor(awbNumber)
-	if rule == nil {
-		return nil, Invalid("该提单没有匹配的航司规则，无法截图")
-	}
-	// 这些航司后端浏览器过不了验证码/风控，截出来是表单或拦截页；
-	// 直接让面板改用插件截图（插件查完会带上真实结果页截图）。
-	if s.usesBrowserAgent(awbNumber) {
-		return nil, Invalid("该航司需要插件截图：请用「插件查询」，结果页截图会一起回传")
-	}
-	ctx, cancel := context.WithTimeout(ctx, captureBudget(rule))
-	defer cancel()
-	captured, err := s.capturer.Capture(ctx, capture.Request{AWB: awbNumber, Rule: rule, Event: "manual"})
-	fallback := ""
-	if err != nil {
-		if s.settings == nil || !s.settings.CaptureEvidenceFallback {
-			// 默认不自己生成图：直接把失败原因抛给页面，避免把合成的图当成航司截图。
-			log.Printf("[截图] %s 截图失败：%v（未生成快照）", awbNumber, err)
-			return nil, err
-		}
-		// 显式开启时才降级用已取回的分批数据渲染一张来源快照。
-		log.Printf("[截图] %s 实时页面失败：%v，按配置改用来源数据快照", awbNumber, err)
-		fallback = "实时页面截图失败，附来源数据快照"
-		if rendered, renderErr := s.capturer.RenderEvidence(ctx, evidenceFromShipment(shipment, err)); renderErr != nil {
-			log.Printf("[截图] %s 来源数据快照失败：%v", awbNumber, renderErr)
-			return nil, err
-		} else {
-			captured = rendered
-		}
-	}
-	item := Screenshot{
-		ID:          newID(),
-		AWB:         awbNumber,
-		Path:        captured.Path,
-		ContentType: captured.ContentType,
-		Width:       captured.Width,
-		Height:      captured.Height,
-		Bytes:       captured.Bytes,
-		CreatedAt:   NowText(),
-	}
-	// 兜底站点截的图也标一下来源，页面上能看出这不是航司自己的页面。
-	if note := captureSourceNote(captured.Source); note != "" {
-		log.Printf("[截图] %s %s", awbNumber, note)
-		if fallback == "" {
-			fallback = note
-		}
-	}
-	if fallback != "" {
-		note := fallback
-		item.Error = &note
-	}
-	if err := s.store.InsertScreenshot(item); err != nil {
-		_ = os.Remove(captured.Path)
-		return nil, err
-	}
-	s.trimScreenshots(awbNumber)
-	return &item, nil
-}
-
-// captureBudget 单次截图的时间预算：取规则里的 capture.timeout（默认 45 秒）再留 30 秒余量。
-func captureBudget(rule *rules.Rule) time.Duration {
-	seconds := 45.0
-	if rule != nil && rule.Capture != nil {
-		if parsed, ok := anyval.Float(rule.Capture["timeout"]); ok && parsed > 0 {
-			seconds = parsed
-		}
-	}
-	// 预留兜底站点的预算：主站截不到结果时会再试 portal / AWBHub。
-	return time.Duration(seconds+55) * time.Second
-}
-
-// captureSourceNote 兜底站点截图的来源说明（主站截图返回空串）。
-func captureSourceNote(source string) string {
-	switch strings.ToLower(strings.TrimSpace(source)) {
-	case "", "primary":
-		return ""
-	case "awbhub":
-		return "航司页面没有返回结果，截图来自 AWBHub 兜底站"
-	case "generic":
-		return "航司页面没有返回结果，截图来自兜底聚合站（trackandtrace）"
-	default:
-		return "航司页面没有返回结果，截图来自兜底站点"
-	}
-}
-
-// ScreenshotBytes 读取截图文件。
-func (s *Service) ScreenshotBytes(id string) ([]byte, string, error) {
-	item, err := s.store.GetScreenshot(id)
-	if err != nil {
-		return nil, "", err
-	}
-	if item == nil {
-		return nil, "", ErrNotFound
-	}
-	data, err := os.ReadFile(item.Path)
-	if err != nil {
-		if os.IsNotExist(err) {
-			// 文件丢了（目录被外部清理等）：清掉失效记录，给前端一个准确的说法。
-			_ = s.store.DeleteScreenshot(id)
-			return nil, "", Invalid("截图文件已丢失，请点「截图」重新生成")
-		}
-		return nil, "", fmt.Errorf("读取截图文件失败：%w", err)
-	}
-	return data, item.ContentType, nil
-}
-
-// Preview 生成当前数据的企微消息预览。
 // NotifyResult 手动补发通知的结果。
 type NotifyResult struct {
-	Queued       int    `json:"queued"`
-	Event        string `json:"event"`
-	ScreenshotID string `json:"screenshot_id,omitempty"`
+	Queued int    `json:"queued"`
+	Event  string `json:"event"`
 }
 
-// NotifyNow 手动（重新）发送企微通知；有最新截图就一起带上。
+// NotifyNow 手动（重新）发送企微通知（只发文本，附航司来源链接）。
 func (s *Service) NotifyNow(awbNumber, event string) (NotifyResult, error) {
 	shipment, err := s.Get(awbNumber)
 	if err != nil {
@@ -678,17 +496,11 @@ func (s *Service) NotifyNow(awbNumber, event string) (NotifyResult, error) {
 	}
 	events := normalizeEvents([]string{event})
 	target := events[0]
-
-	screenshotID := ""
-	if len(shipment.Screenshots) > 0 {
-		// Get 已经按时间倒序，取最新一张
-		screenshotID = shipment.Screenshots[0].ID
-	}
-	queued, err := s.store.EnqueueManualNotification(shipment.AWB, target, screenshotID, NowText())
+	queued, err := s.store.EnqueueManualNotification(shipment.AWB, target, NowText())
 	if err != nil {
 		return NotifyResult{}, err
 	}
-	return NotifyResult{Queued: queued, Event: target, ScreenshotID: screenshotID}, nil
+	return NotifyResult{Queued: queued, Event: target}, nil
 }
 
 func (s *Service) Preview(awbNumber, event string) (string, error) {
@@ -699,11 +511,7 @@ func (s *Service) Preview(awbNumber, event string) (string, error) {
 	if event == "" {
 		event = "split"
 	}
-	hasScreenshot := len(shipment.Screenshots) > 0
-	if !hasScreenshot && s.capturer != nil {
-		hasScreenshot, _ = s.capturer.Available()
-	}
-	return BuildMessage(shipment, event, hasScreenshot), nil
+	return BuildMessage(shipment, event), nil
 }
 
 func (s *Service) enqueue(awbNumber string) bool {
@@ -954,9 +762,7 @@ func (s *Service) dispatchOnce() {
 }
 
 func (s *Service) dispatchNotification(item Notification) {
-	// 通知里要带航司页面截图：单页 SPA（如维珍）在本机要一两分钟才渲染完，
-	// 所以这里的整体预算要留够，不能用 2 分钟卡死截图。
-	ctx, cancel := context.WithTimeout(s.ctx, 6*time.Minute)
+	ctx, cancel := context.WithTimeout(s.ctx, 2*time.Minute)
 	defer cancel()
 
 	webhook, err := s.store.GetWebhook(deref(item.WebhookID))
@@ -970,81 +776,7 @@ func (s *Service) dispatchNotification(item Notification) {
 		return
 	}
 
-	screenshotID := deref(item.ScreenshotID)
-	var imageData []byte
-	if screenshotID != "" {
-		imageData, _, err = s.loadScreenshot(screenshotID)
-		if err != nil {
-			_ = s.store.SetNotificationScreenshotError(item.ID, err.Error())
-			screenshotID = ""
-			imageData = nil
-		}
-	}
-	fallbackNote := ""
-	if screenshotID == "" && item.Event == "split" && s.capturer != nil {
-		available, _ := s.capturer.Available()
-		if rule := s.ruleFor(item.AWB); available && rule != nil && !strings.EqualFold(rule.CaptureMode(), "off") {
-			var (
-				captured   *capture.Result
-				captureErr error
-			)
-			if s.usesBrowserAgent(item.AWB) {
-				// 交给插件的航司：后端无头浏览器只能截到拦截页/表单页，
-				// 直接走数据快照，真实结果页截图由插件查询时回传。
-				captureErr = errors.New("该航司由插件截图，后端无法获取结果页")
-			} else {
-				captured, captureErr = s.capturer.Capture(ctx, capture.Request{AWB: item.AWB, Rule: rule, Event: item.Event})
-			}
-			if captureErr != nil {
-				_ = s.store.SetNotificationScreenshotError(item.ID, captureErr.Error())
-				if s.settings != nil && s.settings.CaptureEvidenceFallback {
-					// 兜底站点也没截到、且显式开启了「数据快照」时才自己画图。
-					log.Printf("[截图] %s 失败：%v，按配置改用来源数据快照", item.AWB, captureErr)
-					fallbackNote = "实时页面截图失败，附来源数据快照"
-					if rendered, renderErr := s.capturer.RenderEvidence(ctx, evidenceFromShipment(shipment, captureErr)); renderErr != nil {
-						log.Printf("[截图] %s 兜底证据图失败：%v", item.AWB, renderErr)
-					} else {
-						captured = rendered
-						log.Printf("[截图] %s 已生成来源数据快照：%s", item.AWB, rendered.Path)
-					}
-				} else {
-					// 默认不自己生成图：宁可没有截图，通知里给航司来源链接。
-					log.Printf("[截图] %s 截图失败：%v（未生成快照，通知改用航司来源链接）", item.AWB, captureErr)
-				}
-			}
-			if captured != nil {
-				// 兜底站点截的图在消息里标一下来源，免得同事以为是航司页面。
-				if note := captureSourceNote(captured.Source); note != "" {
-					fallbackNote = note
-					log.Printf("[截图] %s %s", item.AWB, note)
-				}
-				screenshot := Screenshot{
-					ID:          newID(),
-					AWB:         item.AWB,
-					Path:        captured.Path,
-					ContentType: captured.ContentType,
-					Width:       captured.Width,
-					Height:      captured.Height,
-					Bytes:       captured.Bytes,
-					CreatedAt:   NowText(),
-				}
-				if err := s.store.InsertScreenshot(screenshot); err != nil {
-					log.Printf("[截图] 保存 %s 元数据失败：%v", item.AWB, err)
-				} else {
-					screenshotID = screenshot.ID
-					imageData, _, err = s.loadScreenshot(screenshotID)
-					if err != nil {
-						screenshotID = ""
-						imageData = nil
-					}
-					_ = s.store.SetNotificationScreenshot(item.ID, screenshot.ID)
-					s.trimScreenshots(item.AWB)
-				}
-			}
-		}
-	}
-
-	message := BuildMessageFlagged(shipment, item.Event, len(imageData) > 0, fallbackNote)
+	message := BuildMessage(shipment, item.Event)
 	_ = s.store.UpdateNotificationMessage(item.ID, message)
 	if err := s.notifier.SendMarkdown(ctx, webhook, message); err != nil {
 		attempts := item.Attempts + 1
@@ -1056,18 +788,8 @@ func (s *Service) dispatchNotification(item Notification) {
 		return
 	}
 
-	if len(imageData) > 0 {
-		if err := s.notifier.SendImage(ctx, webhook, imageData); err != nil {
-			_ = s.store.SetNotificationScreenshotError(item.ID, err.Error())
-			log.Printf("[通知] %s 图片发送失败：%v", item.AWB, err)
-		}
-	}
 	now := NowText()
-	var screenshotPointer *string
-	if screenshotID != "" {
-		screenshotPointer = &screenshotID
-	}
-	_ = s.store.MarkNotificationSent(item.ID, screenshotPointer, now)
+	_ = s.store.MarkNotificationSent(item.ID, now)
 	s.store.MarkWebhookSent(webhook.ID, now)
 	s.store.MarkShipmentNotified(item.AWB, now)
 	log.Printf("[通知] %s -> %s 发送成功（%s）", item.AWB, webhook.Name, item.Event)
@@ -1108,42 +830,9 @@ func (s *Service) autoStopCompleted(now string) {
 	}
 }
 
-func (s *Service) loadScreenshot(id string) ([]byte, string, error) {
-	item, err := s.store.GetScreenshot(id)
-	if err != nil {
-		return nil, "", err
-	}
-	if item == nil {
-		return nil, "", ErrNotFound
-	}
-	data, err := os.ReadFile(item.Path)
-	if err != nil {
-		return nil, "", fmt.Errorf("读取截图失败：%w", err)
-	}
-	return data, item.ContentType, nil
-}
-
-func (s *Service) trimScreenshots(awbNumber string) {
-	items, err := s.store.ScreenshotsToCleanup(awbNumber, 3)
-	if err != nil {
-		return
-	}
-	for _, item := range items {
-		_ = os.Remove(item.Path)
-		_ = s.store.DeleteScreenshot(item.ID)
-	}
-}
-
 func (s *Service) cleanupOnce() {
 	now := time.Now()
 	_ = s.store.CleanupNotifications(now.Add(-90*24*time.Hour).Format("2006-01-02 15:04:05"), 2000)
-	old, err := s.store.OldScreenshots(now.Add(-30 * 24 * time.Hour).Format("2006-01-02 15:04:05"))
-	if err == nil {
-		for _, item := range old {
-			_ = os.Remove(item.Path)
-			_ = s.store.DeleteScreenshot(item.ID)
-		}
-	}
 }
 
 func (s *Service) ruleFor(awbNumber string) *rules.Rule {
@@ -1197,18 +886,4 @@ func deref(value *string) string {
 		return ""
 	}
 	return *value
-}
-
-// ScreenshotPathInDir 仅用于诊断：确认截图文件位于配置目录内。
-func (s *Service) ScreenshotPathInDir(path string) bool {
-	base, err := filepath.Abs(s.settings.CaptureDir)
-	if err != nil {
-		return false
-	}
-	target, err := filepath.Abs(path)
-	if err != nil {
-		return false
-	}
-	relative, err := filepath.Rel(base, target)
-	return err == nil && relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator))
 }

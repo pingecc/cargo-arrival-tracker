@@ -340,7 +340,7 @@ REMOTE_PROBE
   if [[ "${p_unit:-0}" == "0" ]]; then
     die "服务器上没有 systemd 服务 ${SERVICE}.service（确认 --service）"
   fi
-  [[ "$p_xvfb" == "yes" ]] || note "警告：服务器没有 xvfb-run，浏览器类航司与截图会不可用"
+  [[ "$p_xvfb" == "yes" ]] || note "警告：服务器没有 xvfb-run，浏览器类航司查询会不可用"
   if [[ -f "$ARTIFACT" && -n "$p_free_kb" ]] && [[ "$p_free_kb" =~ ^[0-9]+$ ]]; then
     need_kb=$(( $(stat -c %s "$ARTIFACT") / 1024 * 4 ))
     if [[ "$p_free_kb" -le "$need_kb" ]]; then

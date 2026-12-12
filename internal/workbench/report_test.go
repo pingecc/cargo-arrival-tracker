@@ -23,10 +23,9 @@ func newReportTestServiceWith(t *testing.T, skip []string, start bool) *Service 
 		TrackingConcurrency:  1,
 		TrackingBatchLimit:   10,
 		TrackingSkipPrefixes: skip,
-		CaptureEnabled:       false,
 		BaseDir:              t.TempDir(),
 	}
-	service, err := New(settings, &fakeQueryer{}, &fakeCapturer{})
+	service, err := New(settings, &fakeQueryer{})
 	if err != nil {
 		t.Fatalf("初始化服务失败：%v", err)
 	}

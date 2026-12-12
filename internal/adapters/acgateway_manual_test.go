@@ -9,7 +9,8 @@ import (
 // TestACGatewayParseManual 用人工辅助取数拿到的真实网关 JSON 校准解析。
 // 设置环境变量 AC_GATEWAY_JSON=<文件路径> 后运行：
 //
-	//	AC_GATEWAY_JSON=.tmp_probe/acman/gw_success_01424865153.json go test ./internal/adapters -run TestACGatewayParseManual -v
+//	AC_GATEWAY_JSON=.tmp_probe/acman/gw_success_01424865153.json go test ./internal/adapters -run TestACGatewayParseManual -v
+//
 // 未设置环境变量时跳过。
 func TestACGatewayParseManual(t *testing.T) {
 	path := os.Getenv("AC_GATEWAY_JSON")

@@ -49,7 +49,6 @@ func TestTrackingSettingsRoundTrip(t *testing.T) {
 		settings.TrackingNotifyRetryMinutes = 1
 		settings.TrackingNotifyIntervalSeconds = 3
 		settings.TrackingNotifyBatchLimit = 10
-		settings.CaptureEnabled = false
 	})
 
 	if status, _ := workbenchRequest(t, env, http.MethodGet, "/api/workbench/tracking-settings", "", nil); status != http.StatusUnauthorized {
@@ -160,7 +159,6 @@ func TestTrackingSettingsRejectsInvalid(t *testing.T) {
 	env := newTestEnvWith(t, func(settings *config.Settings) {
 		settings.WorkbenchToken = "secret-token"
 		settings.TrackingEnabled = false
-		settings.CaptureEnabled = false
 	})
 
 	cases := []struct {

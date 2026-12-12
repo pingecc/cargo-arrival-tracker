@@ -1,4 +1,4 @@
-// Package workbench 提供提单跟踪工作台：跟踪表、定时轮询、企微通知与截图编排。
+// Package workbench 提供提单跟踪工作台：跟踪表、定时轮询与企微通知编排。
 package workbench
 
 import (
@@ -47,38 +47,37 @@ func IsValidation(err error) bool {
 
 // Shipment 一条跟踪提单。
 type Shipment struct {
-	AWB                 string         `json:"awb"`
-	Note                *string        `json:"note"`
-	Source              string         `json:"source"`
-	Enabled             bool           `json:"enabled"`
-	PollIntervalMinutes int            `json:"poll_interval_minutes"`
-	CreatedAt           string         `json:"created_at"`
-	UpdatedAt           string         `json:"updated_at"`
-	LastCheckedAt       *string        `json:"last_checked_at"`
-	LastSuccessAt       *string        `json:"last_success_at"`
-	NextCheckAt         *string        `json:"next_check_at"`
-	LastError           *string        `json:"last_error"`
+	AWB                 string  `json:"awb"`
+	Note                *string `json:"note"`
+	Source              string  `json:"source"`
+	Enabled             bool    `json:"enabled"`
+	PollIntervalMinutes int     `json:"poll_interval_minutes"`
+	CreatedAt           string  `json:"created_at"`
+	UpdatedAt           string  `json:"updated_at"`
+	LastCheckedAt       *string `json:"last_checked_at"`
+	LastSuccessAt       *string `json:"last_success_at"`
+	NextCheckAt         *string `json:"next_check_at"`
+	LastError           *string `json:"last_error"`
 	// LastErrorKind 最近一次失败的性质：error（查询失败）/ no_data（航司暂无数据）。
 	// 没有失败记录时为 null。
-	LastErrorKind       *string        `json:"last_error_kind"`
-	FailureCount        int            `json:"failure_count"`
-	AirlineCode         *string        `json:"airline_code"`
-	AirlineName         *string        `json:"airline_name"`
-	Status              *string        `json:"status"`
-	ArrivalTime         *string        `json:"arrival_time"`
-	ArrivalKind         *string        `json:"arrival_kind"`
-	Pieces              *int           `json:"pieces"`
-	BatchCount          int            `json:"batch_count"`
-	IsSplit             bool           `json:"is_split"`
-	Landed              bool           `json:"landed"`
-	SourceURL           *string        `json:"source_url"`
-	LastNotifiedAt      *string        `json:"last_notified_at"`
-	StoppedAt           *string        `json:"stopped_at,omitempty"`
-	StopReason          *string        `json:"stop_reason,omitempty"`
-	Checking            bool           `json:"checking"`
-	Batches             []Batch        `json:"batches"`
-	Screenshots         []Screenshot   `json:"screenshots,omitempty"`
-	Notifications       []Notification `json:"notifications,omitempty"`
+	LastErrorKind  *string        `json:"last_error_kind"`
+	FailureCount   int            `json:"failure_count"`
+	AirlineCode    *string        `json:"airline_code"`
+	AirlineName    *string        `json:"airline_name"`
+	Status         *string        `json:"status"`
+	ArrivalTime    *string        `json:"arrival_time"`
+	ArrivalKind    *string        `json:"arrival_kind"`
+	Pieces         *int           `json:"pieces"`
+	BatchCount     int            `json:"batch_count"`
+	IsSplit        bool           `json:"is_split"`
+	Landed         bool           `json:"landed"`
+	SourceURL      *string        `json:"source_url"`
+	LastNotifiedAt *string        `json:"last_notified_at"`
+	StoppedAt      *string        `json:"stopped_at,omitempty"`
+	StopReason     *string        `json:"stop_reason,omitempty"`
+	Checking       bool           `json:"checking"`
+	Batches        []Batch        `json:"batches"`
+	Notifications  []Notification `json:"notifications,omitempty"`
 }
 
 // Batch 一趟航班/一个分批的落地信息。
@@ -101,35 +100,20 @@ type Batch struct {
 	Milestones    []map[string]any `json:"milestones,omitempty"`
 }
 
-// Screenshot 航司页面截图元数据。
-type Screenshot struct {
-	ID          string  `json:"id"`
-	AWB         string  `json:"awb"`
-	Path        string  `json:"-"`
-	ContentType string  `json:"content_type"`
-	Width       int     `json:"width"`
-	Height      int     `json:"height"`
-	Bytes       int     `json:"bytes"`
-	CreatedAt   string  `json:"created_at"`
-	Error       *string `json:"error,omitempty"`
-}
-
 // Notification 一条通知投递记录。
 type Notification struct {
-	ID              int64   `json:"id"`
-	AWB             string  `json:"awb"`
-	Event           string  `json:"event"`
-	WebhookID       *string `json:"webhook_id"`
-	WebhookName     *string `json:"webhook_name"`
-	Fingerprint     *string `json:"fingerprint"`
-	Status          string  `json:"status"`
-	Attempts        int     `json:"attempts"`
-	Error           *string `json:"error"`
-	ScreenshotError *string `json:"screenshot_error,omitempty"`
-	Message         *string `json:"message"`
-	ScreenshotID    *string `json:"screenshot_id"`
-	CreatedAt       string  `json:"created_at"`
-	SentAt          *string `json:"sent_at"`
+	ID          int64   `json:"id"`
+	AWB         string  `json:"awb"`
+	Event       string  `json:"event"`
+	WebhookID   *string `json:"webhook_id"`
+	WebhookName *string `json:"webhook_name"`
+	Fingerprint *string `json:"fingerprint"`
+	Status      string  `json:"status"`
+	Attempts    int     `json:"attempts"`
+	Error       *string `json:"error"`
+	Message     *string `json:"message"`
+	CreatedAt   string  `json:"created_at"`
+	SentAt      *string `json:"sent_at"`
 }
 
 // Webhook 企微群机器人配置。
@@ -157,11 +141,11 @@ func (w *Webhook) HasEvent(event string) bool {
 
 // Counts 工作台统计。
 type Counts struct {
-	Total       int `json:"total"`
-	Active      int `json:"active"`
-	Landed      int `json:"landed"`
-	Split       int `json:"split"`
-	Error       int `json:"error"`
+	Total  int `json:"total"`
+	Active int `json:"active"`
+	Landed int `json:"landed"`
+	Split  int `json:"split"`
+	Error  int `json:"error"`
 	// NoData 航司端暂无数据（不是查询失败）的提单数，单独统计避免混进「异常」。
 	NoData      int `json:"no_data"`
 	Paused      int `json:"paused"`
@@ -225,14 +209,6 @@ type TrackingStatus struct {
 	InFlight        int     `json:"in_flight"`
 }
 
-// CaptureStatus 截图能力状态。
-type CaptureStatus struct {
-	Enabled          bool    `json:"enabled"`
-	Headless         bool    `json:"headless"`
-	BrowserAvailable bool    `json:"browser_available"`
-	Error            *string `json:"error"`
-}
-
 // WebhookStatus webhook 统计。
 type WebhookStatus struct {
 	Total   int `json:"total"`
@@ -243,7 +219,6 @@ type WebhookStatus struct {
 type Summary struct {
 	Counts   Counts         `json:"counts"`
 	Tracking TrackingStatus `json:"tracking"`
-	Capture  CaptureStatus  `json:"capture"`
 	Webhooks WebhookStatus  `json:"webhooks"`
 }
 

@@ -24,7 +24,7 @@ func markNotified(t *testing.T, store *Store, awb string) {
 	if len(items) == 0 {
 		t.Fatalf("%s 没有待发送通知", awb)
 	}
-	if err := store.MarkNotificationSent(items[0].ID, nil, "2026-11-24 14:05:00"); err != nil {
+	if err := store.MarkNotificationSent(items[0].ID, "2026-11-24 14:05:00"); err != nil {
 		t.Fatalf("标记通知已发送失败：%v", err)
 	}
 }
@@ -40,12 +40,10 @@ func TestServiceStartSweepsCompletedShipments(t *testing.T) {
 		TrackingConcurrency: 1,
 		TrackingBatchLimit:  10,
 		TrackingAutoStop:    true,
-		CaptureEnabled:      false,
-		CaptureDir:          dir,
 		BaseDir:             dir,
 		WeComAllowedHosts:   []string{"127.0.0.1"},
 	}
-	service, err := New(settings, splitLandedQueryer{}, nil)
+	service, err := New(settings, splitLandedQueryer{})
 	if err != nil {
 		t.Fatalf("初始化服务失败：%v", err)
 	}
@@ -176,12 +174,10 @@ func TestServiceAutoStopsAfterSplitNotification(t *testing.T) {
 		TrackingConcurrency: 1,
 		TrackingBatchLimit:  10,
 		TrackingAutoStop:    true,
-		CaptureEnabled:      false,
-		CaptureDir:          dir,
 		BaseDir:             dir,
 		WeComAllowedHosts:   []string{"127.0.0.1"},
 	}
-	service, err := New(settings, splitLandedQueryer{}, nil)
+	service, err := New(settings, splitLandedQueryer{})
 	if err != nil {
 		t.Fatalf("初始化服务失败：%v", err)
 	}
@@ -226,12 +222,10 @@ func TestServiceKeepsTrackingWhenAutoStopDisabled(t *testing.T) {
 		TrackingConcurrency: 1,
 		TrackingBatchLimit:  10,
 		TrackingAutoStop:    false,
-		CaptureEnabled:      false,
-		CaptureDir:          dir,
 		BaseDir:             dir,
 		WeComAllowedHosts:   []string{"127.0.0.1"},
 	}
-	service, err := New(settings, splitLandedQueryer{}, nil)
+	service, err := New(settings, splitLandedQueryer{})
 	if err != nil {
 		t.Fatalf("初始化服务失败：%v", err)
 	}
@@ -276,7 +270,6 @@ func (splitLandedQueryer) QueryManual(_ context.Context, _ string, _ int) []mode
 func (splitLandedQueryer) Registry() *rules.Registry {
 	return rules.NewRegistry([]*rules.Rule{{
 		Code: "160", Name: "测试航司", Adapter: "demo", Enabled: true,
-		Capture: map[string]any{"mode": "off"},
 	}}, nil)
 }
 
@@ -507,7 +500,6 @@ func (singleLandedQueryer) QueryManual(_ context.Context, _ string, _ int) []mod
 func (singleLandedQueryer) Registry() *rules.Registry {
 	return rules.NewRegistry([]*rules.Rule{{
 		Code: "160", Name: "测试航司", Adapter: "demo", Enabled: true,
-		Capture: map[string]any{"mode": "off"},
 	}}, nil)
 }
 
@@ -521,12 +513,10 @@ func TestServiceStopsSingleShipmentAfterLanded(t *testing.T) {
 		TrackingConcurrency: 1,
 		TrackingBatchLimit:  10,
 		TrackingAutoStop:    true,
-		CaptureEnabled:      false,
-		CaptureDir:          dir,
 		BaseDir:             dir,
 		WeComAllowedHosts:   []string{"127.0.0.1"},
 	}
-	service, err := New(settings, singleLandedQueryer{}, nil)
+	service, err := New(settings, singleLandedQueryer{})
 	if err != nil {
 		t.Fatalf("初始化服务失败：%v", err)
 	}
