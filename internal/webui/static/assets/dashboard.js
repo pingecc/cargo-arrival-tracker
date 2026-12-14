@@ -1294,7 +1294,7 @@ export function mount(host) {
             <label class="field-label" for="search-input">关键词</label>
             <div class="search-line">
               <input class="input" id="search-input" type="search" autocomplete="off"
-                placeholder="提单号 / 备注 / 航司 / 航班号（Ctrl+F）" value="${esc(state.search)}">
+                placeholder="提单号 / 备注 / 航司 / 航班号，可批量：空格、逗号或换行分隔（Ctrl+F）" value="${esc(state.search)}">
               <button type="button" class="btn btn-secondary btn-lg" data-action="run-search">搜索</button>
               <button type="button" class="btn btn-ghost btn-lg" id="search-clear" data-action="clear-search"
                 ${state.search ? '' : 'hidden'}>清除</button>

@@ -412,7 +412,10 @@ func cathayInputSerial(page *rod.Page, wrapperSelector, serial string, timeout t
 //	      "STD": "...", "ETD": "...", "ATD": "...",
 //	      "STA": "...", "ETA": "...", "ATA": "..."}]}]
 //
-// 同一段出现多条 bookingStatuses 即为分批：每批一行，
+// 同一段出现多条 bookingStatuses 有两种可能：
+//   - 分批：各批件数之和 ≤ 该段总量，每批一行；
+//   - 取消后重新订舱（改签）：旧航程 Not confirm、新航程全量确认，各条件数
+//     都等于（或合计超过）该段总量——这不是分批，合并回一条，保留有效航程。
 // 起飞取该批第一程、落地取该批末程（实际 > 预计 > 计划）。
 func buildCathayRecords(payload map[string]any, now time.Time) []map[string]any {
 	bookingInfo := anyval.RawList(payload["bookingInfo"])
@@ -454,6 +457,10 @@ func cathayRecordsFromBookingInfo(bookingInfo []any, payload map[string]any, now
 	}
 	if len(legs) == 0 {
 		return nil
+	}
+
+	for i := range legs {
+		legs[i].statuses = cathayCollapseRebooked(legs[i].statuses, anyval.IntPtr(legs[i].total))
 	}
 
 	count := 1
@@ -512,6 +519,38 @@ func cathayRecordsFromBookingInfo(bookingInfo []any, payload map[string]any, now
 		})
 	}
 	return records
+}
+
+// cathayCollapseRebooked 判断同一航班段的多条 bookingStatuses 是否为「取消+重新
+// 订舱」而非分批：各条件数都已知且合计超过该段总量时，说明它们是互相替代的
+// 订舱（每条都是全量），只保留一条——优先保留非 Not confirm 的最后一条。
+func cathayCollapseRebooked(statuses []map[string]any, total *int) []map[string]any {
+	if len(statuses) < 2 || total == nil || *total <= 0 {
+		return statuses
+	}
+	sum := 0
+	for _, status := range statuses {
+		pieces := anyval.IntPtr(status["pieces"])
+		if pieces == nil {
+			return statuses // 件数不全，无法判断，维持原样
+		}
+		sum += *pieces
+	}
+	if sum <= *total {
+		return statuses // 各条合计不超过总量：真正的分批
+	}
+	// 改签：优先保留未取消（状态文本不含 not confirm）的最后一条。
+	kept := statuses[len(statuses)-1]
+	for _, status := range statuses {
+		if !cathayIsNotConfirm(status) {
+			kept = status
+		}
+	}
+	return []map[string]any{kept}
+}
+
+func cathayIsNotConfirm(status map[string]any) bool {
+	return strings.Contains(strings.ToLower(cathayAsText(status["status"])), "not confirm")
 }
 
 func cathayPickTimeValue(status map[string]any, keys []struct{ key, kind string }) (any, string) {

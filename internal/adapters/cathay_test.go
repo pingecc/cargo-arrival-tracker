@@ -122,6 +122,51 @@ func TestCathaySplitProducesOneRowPerBatch(t *testing.T) {
 	}
 }
 
+// 160-12788090 实况：HKG→YVR 旧航程（13 Dec）取消 Not confirm，重新订到
+// 14 Dec 全量 50 件确认——这是改签不是分批，应只出一条记录。
+const cathayRebookedShapeJSON = `{
+  "airlineCodeNbr": "160",
+  "AWBNumber": "12788090",
+  "pieces": 50,
+  "bookingInfo": [
+    {"from": "CAN", "to": "HKG", "totalPcs": 47, "isSplit": false,
+     "bookingStatuses": [
+       {"status": "Confirmed (allotment)", "flight": "CX923/12DEC", "pieces": 47,
+        "ATD": "2026-12-12T05:37:00+08:00", "ATA": "2026-12-12T07:06:00+08:00"}]},
+    {"from": "HKG", "to": "YVR", "totalPcs": 50, "isSplit": false,
+     "bookingStatuses": [
+       {"status": "Not confirm", "flight": "CX838/13DEC", "pieces": 50,
+        "STD": "2026-12-13T15:35:00+08:00", "STA": "2026-12-13T10:51:00-08:00"},
+       {"status": "Confirmed (allotment)", "flight": "CX838/14DEC", "pieces": 50,
+        "STD": "2026-12-14T15:30:00+08:00", "STA": "2026-12-14T10:40:00-08:00"}]}
+  ],
+  "latestStatus": {"status": "In Transit", "items": []}
+}`
+
+func TestCathayRebookedLegIsNotSplit(t *testing.T) {
+	payload := mustJSON(t, cathayRebookedShapeJSON)
+	records := buildCathayRecords(payload, time.Now())
+	if len(records) != 1 {
+		t.Fatalf("改签不应拆成分批，记录数 = %d：%v", len(records), records)
+	}
+	record := records[0]
+	if got := recordString(record, "flight_no"); got != "CX923/CX838" {
+		t.Errorf("flight_no = %q，应保留新订舱 CX838/14DEC", got)
+	}
+	if got := recordString(record, "departure_time"); got != "2026-12-12 05:37" {
+		t.Errorf("departure_time = %q，起飞应取首程（CAN→HKG）时间", got)
+	}
+	if got := recordString(record, "arrival_time"); got != "2026-12-14 10:40" {
+		t.Errorf("arrival_time = %q，应取新航程时间", got)
+	}
+	if got := recordString(record, "batch_label"); got != "" {
+		t.Errorf("batch_label = %q，改签不应有批次号", got)
+	}
+	if got := recordInt(record, "pieces"); got != 50 {
+		t.Errorf("pieces = %d", got)
+	}
+}
+
 func TestCathayTimePriority(t *testing.T) {
 	build := func(status string) map[string]any {
 		payload := mustJSON(t, `{"bookingInfo": [{"from": "HKG", "to": "YVR", "totalPcs": 1,

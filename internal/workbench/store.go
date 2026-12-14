@@ -1331,14 +1331,11 @@ func scanNotification(scanner interface{ Scan(dest ...any) error }) (*Notificati
 
 func buildWhere(filter ListFilter) (string, []any) {
 	conditions := make([]string, 0, 2)
-	args := make([]any, 0, 5)
-	if query := strings.TrimSpace(filter.Query); query != "" {
-		pattern := "%" + escapeLike(query) + "%"
-		conditions = append(conditions, `(awb LIKE ? ESCAPE '\' OR IFNULL(note,'') LIKE ? ESCAPE '\'
-            OR IFNULL(airline_name,'') LIKE ? ESCAPE '\'
-            OR EXISTS (SELECT 1 FROM workbench_batches b WHERE b.awb = workbench_shipments.awb
-                       AND IFNULL(b.flight_no,'') LIKE ? ESCAPE '\'))`)
-		args = append(args, pattern, pattern, pattern, pattern)
+	args := make([]any, 0, 20)
+	// 关键词支持批量：空格 / 逗号 / 换行分隔的多个关键词，任一命中即显示。
+	if keywordConditions, keywordArgs := buildQueryConditions(filter.Query); len(keywordConditions) > 0 {
+		conditions = append(conditions, "("+strings.Join(keywordConditions, " OR ")+")")
+		args = append(args, keywordArgs...)
 	}
 	switch strings.ToLower(strings.TrimSpace(filter.Status)) {
 	case "active":
@@ -1358,6 +1355,46 @@ func buildWhere(filter ListFilter) (string, []any) {
 		return "", args
 	}
 	return " WHERE " + strings.Join(conditions, " AND "), args
+}
+
+// buildQueryConditions 把关键词拆成多个（空格 / 逗号 / 换行分隔，去重），每个关键词
+// 生成一条「提单号 / 备注 / 航司 / 航班号」的 LIKE 条件；关键词之间是 OR 关系。
+func buildQueryConditions(query string) ([]string, []any) {
+	keywords := splitKeywords(query)
+	conditions := make([]string, 0, len(keywords))
+	args := make([]any, 0, len(keywords)*4)
+	for _, keyword := range keywords {
+		pattern := "%" + escapeLike(keyword) + "%"
+		conditions = append(conditions,
+			`(awb LIKE ? ESCAPE '\' OR IFNULL(note,'') LIKE ? ESCAPE '\'
+            OR IFNULL(airline_name,'') LIKE ? ESCAPE '\'
+            OR EXISTS (SELECT 1 FROM workbench_batches b WHERE b.awb = workbench_shipments.awb
+                       AND IFNULL(b.flight_no,'') LIKE ? ESCAPE '\'))`)
+		args = append(args, pattern, pattern, pattern, pattern)
+	}
+	return conditions, args
+}
+
+// splitKeywords 按空白 / 逗号 / 分号 / 换行拆分关键词，去掉空项与重复项。
+func splitKeywords(query string) []string {
+	raw := strings.FieldsFunc(query, func(r rune) bool {
+		switch r {
+		case ' ', '\t', '\n', '\r', ',', ';', '，', '；':
+			return true
+		}
+		return false
+	})
+	keywords := make([]string, 0, len(raw))
+	seen := make(map[string]bool, len(raw))
+	for _, keyword := range raw {
+		keyword = strings.TrimSpace(keyword)
+		if keyword == "" || seen[keyword] {
+			continue
+		}
+		seen[keyword] = true
+		keywords = append(keywords, keyword)
+	}
+	return keywords
 }
 
 func orderBy(sortKey string) string {

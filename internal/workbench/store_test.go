@@ -2,6 +2,7 @@ package workbench
 
 import (
 	"path/filepath"
+	"sort"
 	"testing"
 
 	"arrivaltracker/internal/model"
@@ -195,6 +196,44 @@ func TestStoreListAllShipments(t *testing.T) {
 	searched, err := store.ListAllShipments(ListFilter{Query: "65710223"}, 10)
 	if err != nil || len(searched) != 1 || searched[0].AWB != "180-65710223" {
 		t.Fatalf("按关键词读取失败：%+v err=%v", searched, err)
+	}
+}
+
+// TestStoreListAllShipmentsBatchQuery 关键词批量搜索：空格 / 逗号 / 换行分隔的
+// 多个关键词，任一命中即显示；重复关键词去重不影响结果。
+func TestStoreListAllShipmentsBatchQuery(t *testing.T) {
+	store := openTestStore(t)
+	now := "2026-11-24 14:00:00"
+	for _, item := range []string{"160-19553936", "180-65710223", "999-12345678"} {
+		if _, err := store.InsertShipment(item, nil, "manual", 30, now); err != nil {
+			t.Fatalf("新增 %s 失败：%v", item, err)
+		}
+	}
+	cases := map[string][]string{
+		"19553936 65710223":          {"160-19553936", "180-65710223"},
+		"160-19553936,999-12345678":  {"160-19553936", "999-12345678"},
+		"65710223\n12345678":         {"180-65710223", "999-12345678"},
+		"19553936 65710223 19553936": {"160-19553936", "180-65710223"},                 // 重复去重
+		"，； ,":                       {"160-19553936", "180-65710223", "999-12345678"}, // 全是分隔符：等同于不过滤
+	}
+	for query, want := range cases {
+		items, err := store.ListAllShipments(ListFilter{Query: query}, 10)
+		if err != nil {
+			t.Fatalf("批量搜索 %q 失败：%v", query, err)
+		}
+		got := make([]string, 0, len(items))
+		for _, item := range items {
+			got = append(got, item.AWB)
+		}
+		sort.Strings(got)
+		if len(got) != len(want) {
+			t.Fatalf("批量搜索 %q = %v，期望 %v", query, got, want)
+		}
+		for i := range want {
+			if got[i] != want[i] {
+				t.Fatalf("批量搜索 %q = %v，期望 %v", query, got, want)
+			}
+		}
 	}
 }
 
