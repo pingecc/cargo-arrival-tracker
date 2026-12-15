@@ -131,7 +131,7 @@ export function mount(host) {
       <div class="card-head">
         <div class="card-titles">
           <h2>企微群机器人</h2>
-          <p>默认规则：分批提单首次识别或批次信息变化时推送</p>
+          <p>默认规则：分批提单仅首次识别时推送一次，之后批次信息变化不再推送</p>
         </div>
         <div class="card-actions">
           <button type="button" class="btn btn-ghost" data-action="webhooks-refresh">${icon('refresh')}刷新</button>

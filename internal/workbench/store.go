@@ -595,9 +595,18 @@ func (s *Store) ApplySuccess(awb string, results []model.Result, now string) (Ou
 	outcome.Landed = summary.landed
 	outcome.Fingerprint = fingerprint
 
-	if outcome.IsSplit && (oldSplit == 0 || !oldFingerprint.Valid || oldFingerprint.String != fingerprint) {
-		outcome.Event = "split"
-	} else if summary.landed && oldLanded == 0 {
+	splitNotified, err := hasNotificationEvent(tx, awb, "split")
+	if err != nil {
+		return outcome, fmt.Errorf("读取通知记录失败：%w", err)
+	}
+	// 分批通知只自动发一次：已经发过（或入过队）的提单，后续批次信息怎么变都不再通知。
+	// 需要重发时走手动补发接口。
+	switch {
+	case outcome.IsSplit:
+		if !splitNotified && (oldSplit == 0 || !oldFingerprint.Valid || oldFingerprint.String != fingerprint) {
+			outcome.Event = "split"
+		}
+	case summary.landed && oldLanded == 0 && !splitNotified:
 		outcome.Event = "landed"
 	}
 
@@ -1472,6 +1481,18 @@ func enqueueNotifications(tx *sql.Tx, awb, event, fingerprint, now string) (int,
 		}
 	}
 	return queued, nil
+}
+
+// hasNotificationEvent 该提单是否已经产生过某事件的通知记录（含待发送、已发送、
+// 失败/跳过，手动补发也算），用于保证分批通知只自动发送一次。
+func hasNotificationEvent(tx *sql.Tx, awb, event string) (bool, error) {
+	var count int
+	err := tx.QueryRow(`SELECT COUNT(*) FROM workbench_notifications WHERE awb = ? AND event = ?`,
+		awb, event).Scan(&count)
+	if err != nil {
+		return false, err
+	}
+	return count > 0, nil
 }
 
 type resultSummary struct {

@@ -109,14 +109,18 @@ func TestStoreAddApplyAndNotify(t *testing.T) {
 		t.Fatalf("重复结果不应再通知：%+v", outcome)
 	}
 
-	// 批次件数变化后应再次入队。
+	// 分批通知只自动发一次：批次件数变化后也不再入队。
 	changed := []model.Result{
 		testResult("1/2", 42, "2026-11-11 21:25", "实际", true),
 		testResult("2/2", 6, "2026-11-13 08:10", "预计", true),
 	}
 	outcome, err = store.ApplySuccess("160-19553936", changed, "2026-11-24 14:10:00")
-	if err != nil || outcome.Event != "split" || outcome.Queued != 1 {
-		t.Fatalf("变化后通知：outcome=%+v err=%v", outcome, err)
+	if err != nil || outcome.Event != "" || outcome.Queued != 0 {
+		t.Fatalf("已通知后变化不应再通知：outcome=%+v err=%v", outcome, err)
+	}
+	pending, err = store.PendingNotifications("2026-11-24 14:10:00", 10)
+	if err != nil || len(pending) != 1 {
+		t.Fatalf("变化后待发送通知应仍为 1 条：%d err=%v", len(pending), err)
 	}
 
 	// 失败不应清空上次成功批次。
@@ -152,6 +156,65 @@ func TestStoreAddApplyAndNotify(t *testing.T) {
 	deleted, err := store.GetShipment("160-19553936")
 	if err != nil || deleted != nil {
 		t.Fatalf("删除后仍能读到：%+v err=%v", deleted, err)
+	}
+}
+
+// TestStoreSplitNotificationOnlyOnce 分批通知只自动发一次：指纹变化、已发送、
+// 全部批次实际落地都不再重复入队；手动补发仍然允许。
+func TestStoreSplitNotificationOnlyOnce(t *testing.T) {
+	store := openTestStore(t)
+	awb := "160-19553936"
+	now := "2026-11-24 14:00:00"
+	if _, err := store.CreateWebhook("分批群", "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=test",
+		true, []string{"split", "landed"}, now); err != nil {
+		t.Fatalf("创建 webhook 失败：%v", err)
+	}
+	if _, err := store.InsertShipment(awb, nil, "manual", 30, now); err != nil {
+		t.Fatalf("新增跟踪失败：%v", err)
+	}
+
+	first := []model.Result{
+		testResult("1/2", 41, "2026-11-21 18:49", "实际", true),
+		testResult("2/2", 6, "2026-11-25 09:20", "预计", true),
+	}
+	outcome, err := store.ApplySuccess(awb, first, now)
+	if err != nil || outcome.Event != "split" || outcome.Queued != 1 {
+		t.Fatalf("首次识别分批应入队一次：outcome=%+v err=%v", outcome, err)
+	}
+
+	changed := []model.Result{
+		testResult("1/2", 42, "2026-11-21 18:49", "实际", true),
+		testResult("2/2", 6, "2026-11-25 09:20", "预计", true),
+	}
+	outcome, err = store.ApplySuccess(awb, changed, "2026-11-24 14:10:00")
+	if err != nil || outcome.Event != "" || outcome.Queued != 0 {
+		t.Fatalf("指纹变化不应再次通知：outcome=%+v err=%v", outcome, err)
+	}
+
+	items, err := store.ListNotifications(10, awb, "")
+	if err != nil || len(items) != 1 {
+		t.Fatalf("通知记录应为 1 条：%d err=%v", len(items), err)
+	}
+	if err := store.MarkNotificationSent(items[0].ID, "2026-11-24 14:11:00"); err != nil {
+		t.Fatalf("标记通知已发送失败：%v", err)
+	}
+	outcome, err = store.ApplySuccess(awb, first, "2026-11-24 14:12:00")
+	if err != nil || outcome.Event != "" || outcome.Queued != 0 {
+		t.Fatalf("已发送后变化不应再次通知：outcome=%+v err=%v", outcome, err)
+	}
+
+	landed := []model.Result{
+		testResult("1/2", 41, "2026-11-21 18:49", "实际", true),
+		testResult("2/2", 6, "2026-11-25 09:20", "实际", true),
+	}
+	outcome, err = store.ApplySuccess(awb, landed, "2026-11-24 14:20:00")
+	if err != nil || outcome.Event != "" || outcome.Queued != 0 {
+		t.Fatalf("分批票已通知后全部落地不应再通知：outcome=%+v err=%v", outcome, err)
+	}
+
+	queued, err := store.EnqueueManualNotification(awb, "split", "2026-11-24 14:30:00")
+	if err != nil || queued != 1 {
+		t.Fatalf("手动补发应仍可入队：queued=%d err=%v", queued, err)
 	}
 }
 

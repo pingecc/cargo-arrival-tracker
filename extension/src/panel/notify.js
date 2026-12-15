@@ -85,7 +85,7 @@ function render(data) {
           <div class="empty" style="padding:26px 10px">
             <span class="empty-icon">${icon('bell')}</span>
             <h3>还没有配置群机器人</h3>
-            <p>配好之后，分批落地和全部落地会自动推送到企微群。</p>
+            <p>配好之后，分批落地只在首次识别时推送一次；全部落地仅整票推送。</p>
             <div class="btn-row"><button class="btn btn-primary btn-sm" type="button" data-action="add-webhook">添加群机器人</button></div>
           </div>`}
       </div>
