@@ -1067,6 +1067,14 @@ const StopAutoReason = "分批全部落地并已通知，自动停止跟踪"
 // StopSingleReason 非分批提单自动停止跟踪的原因文案。
 const StopSingleReason = "航司信息已获取并实际落地，自动停止跟踪"
 
+// LandedObservationWindow 非分批提单实际落地后的观察期：落地满 72 小时才自动停止。
+//
+// 国航等航司会在整票落地之后才拆批 / 补流水（如 999-97484273：第一批 12-14 实际落地、
+// 第二批 12-15 傍晚才在数据里冒出来），落地即停会漏掉后到的批次——票已经被停掉、
+// 不再轮询，页面就永远停在「未分批」的旧快照上。所以非分批票落地后保留一段观察期，
+// 期间继续按原频率轮询，数据没有变化才停。
+const LandedObservationWindow = 72 * time.Hour
+
 // autoStopBatchActual 每个批次都成功、都有落地时间、且落地类型都是「实际」。
 // 工作台的 landed 标记只看成功行，这里再按批次复核一遍，避免历史脏数据漏判。
 const autoStopBatchActual = `NOT EXISTS (SELECT 1 FROM workbench_batches b
@@ -1085,14 +1093,28 @@ const autoStopSplitWhere = `enabled = 1
                   WHERE n.awb = workbench_shipments.awb AND n.status = 'sent')
       AND ` + autoStopBatchActual
 
-// autoStopSingleWhere 非分批票的停止条件：航司信息已经拿到、且实际落地即可。
-// 非分批票本来就不发通知，所以这里不要求通知记录。
+// landedObservationCutoff 观察期的截止线：落地时间早于该时刻才允许自动停止。
+// arrival_time 存的是「YYYY-MM-DD HH:MM」，截止线也按同样精度生成，文本比较即可。
+// now 解析失败时返回空串——SQL 里 arrival_time <= '' 恒不成立，宁可不停也不误停。
+func landedObservationCutoff(now string) string {
+	landed, err := time.ParseInLocation("2006-01-02 15:04:05", strings.TrimSpace(now), time.Local)
+	if err != nil {
+		return ""
+	}
+	return landed.Add(-LandedObservationWindow).Format("2006-01-02 15:04")
+}
+
+// autoStopSingleWhere 非分批票的停止条件：航司信息已经拿到、实际落地、且落地已满
+// 观察期（LandedObservationWindow）。非分批票本来就不发通知，所以这里不要求通知记录。
+// 末尾的 ? 是观察期截止线（landedObservationCutoff），调用方按顺序补参。
 const autoStopSingleWhere = `enabled = 1
       AND auto_stop_off = 0
       AND is_split = 0
       AND landed = 1
       AND batch_count >= 1
-      AND ` + autoStopBatchActual
+      AND ` + autoStopBatchActual + `
+      AND arrival_time IS NOT NULL AND arrival_time <> ''
+      AND arrival_time <= ?`
 
 // autoStopWhere 自动停止的条件：分批票与整票各一套，命中任一套即停。
 const autoStopWhere = `(` + autoStopSplitWhere + `)
@@ -1101,14 +1123,14 @@ const autoStopWhere = `(` + autoStopSplitWhere + `)
 // AutoStopIfComplete 一票拿到完整结果、且满足停止条件时，停止后续跟踪。
 //
 // 分批票：所有批次都成功、都有落地时间、落地类型都是「实际」，且已经成功通知过；
-// 非分批票：成功拿到结果、且实际落地即可，不要求通知。
+// 非分批票：成功拿到结果、且实际落地已满观察期即可，不要求通知。
 // 返回是否真的停了（false 表示还没到停的条件）。
 func (s *Store) AutoStopIfComplete(awb, now string) (bool, error) {
 	result, err := s.db.Exec(`UPDATE workbench_shipments
         SET enabled = 0, next_check_at = NULL, stopped_at = ?,
             stop_reason = CASE WHEN is_split = 1 THEN ? ELSE ? END, updated_at = ?
         WHERE awb = ? AND (`+autoStopWhere+`)`,
-		now, StopAutoReason, StopSingleReason, now, awb)
+		now, StopAutoReason, StopSingleReason, now, awb, landedObservationCutoff(now))
 	if err != nil {
 		return false, fmt.Errorf("停止跟踪失败：%w", err)
 	}
@@ -1121,7 +1143,8 @@ func (s *Store) AutoStopIfComplete(awb, now string) (bool, error) {
 // 服务启动时跑一次、每轮轮询前再跑一次：这样「已经落地（分批还要已通知）、数据也
 // 不会再变」的历史提单不必等下一次通知或下一轮查询就能停。
 func (s *Store) AutoStopCompleted(now string) ([]string, error) {
-	rows, err := s.db.Query(`SELECT awb FROM workbench_shipments WHERE ` + autoStopWhere)
+	rows, err := s.db.Query(`SELECT awb FROM workbench_shipments WHERE `+autoStopWhere,
+		landedObservationCutoff(now))
 	if err != nil {
 		return nil, fmt.Errorf("读取可停止的跟踪失败：%w", err)
 	}

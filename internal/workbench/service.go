@@ -798,7 +798,7 @@ func (s *Service) dispatchNotification(item Notification) {
 
 // autoStopIfComplete 一票拿到完整结果后判断是否还需要继续跟踪。
 //
-// 分批票：每批都实际落地、且已有成功通知才停；整票：实际落地即停（不发通知也不影响）。
+// 分批票：每批都实际落地、且已有成功通知才停；整票：实际落地满观察期才停（不发通知也不影响）。
 // 还在途、信息没拿全（有批次失败 / 还是「预计」）的票都不动。
 func (s *Service) autoStopIfComplete(awbNumber, now string) {
 	if s.settings == nil || !s.settings.TrackingAutoStop {

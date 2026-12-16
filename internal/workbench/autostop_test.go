@@ -375,8 +375,8 @@ func TestAutoStopSkipsIncomplete(t *testing.T) {
 	}
 }
 
-// TestAutoStopSingleShipmentLandedWithoutNotification 整票实际落地即可停，
-// 不要求通知（整票本来就不发通知），停止原因用整票文案。
+// TestAutoStopSingleShipmentLandedWithoutNotification 整票实际落地后先留观察期，
+// 满观察期（72 小时）才停；不要求通知（整票本来就不发通知），停止原因用整票文案。
 func TestAutoStopSingleShipmentLandedWithoutNotification(t *testing.T) {
 	store := openTestStore(t)
 	now := "2026-11-24 14:00:00"
@@ -389,12 +389,22 @@ func TestAutoStopSingleShipmentLandedWithoutNotification(t *testing.T) {
 		t.Fatalf("保存失败：%v", err)
 	}
 
+	// 落地（11-23 19:23）后 43 小时：还在观察期内，不该停
 	stopped, err := store.AutoStopIfComplete("160-19553936", "2026-11-24 14:10:00")
 	if err != nil {
 		t.Fatalf("判断自动停止失败：%v", err)
 	}
+	if stopped {
+		t.Fatal("落地还在观察期内不应停止跟踪")
+	}
+
+	// 落地满 72 小时后：可以停了（不要求通知）
+	stopped, err = store.AutoStopIfComplete("160-19553936", "2026-11-27 10:00:00")
+	if err != nil {
+		t.Fatalf("判断自动停止失败：%v", err)
+	}
 	if !stopped {
-		t.Fatal("整票实际落地后应停止跟踪（不要求通知）")
+		t.Fatal("整票实际落地满观察期后应停止跟踪（不要求通知）")
 	}
 
 	shipment, err := store.GetShipment("160-19553936")
@@ -459,7 +469,7 @@ func TestAutoStopSingleShipmentFailedBatchStaysTracked(t *testing.T) {
 	}
 }
 
-// TestAutoStopMultiSegmentWithoutBatchLabel 多程但无批次号（不算分批）实际落地后同样停。
+// TestAutoStopMultiSegmentWithoutBatchLabel 多程但无批次号（不算分批）实际落地满观察期后同样停。
 func TestAutoStopMultiSegmentWithoutBatchLabel(t *testing.T) {
 	store := openTestStore(t)
 	now := "2026-11-24 14:00:00"
@@ -477,12 +487,56 @@ func TestAutoStopMultiSegmentWithoutBatchLabel(t *testing.T) {
 	if outcome.IsSplit {
 		t.Fatalf("无批次号的多程不应算分批：%+v", outcome)
 	}
+	// 落地（11-23 19:23）后 43 小时：还在观察期内，不该停
 	stopped, err := store.AutoStopIfComplete("160-19553936", "2026-11-24 14:10:00")
 	if err != nil {
 		t.Fatalf("判断自动停止失败：%v", err)
 	}
+	if stopped {
+		t.Fatal("多程落地还在观察期内不应停止跟踪")
+	}
+	stopped, err = store.AutoStopIfComplete("160-19553936", "2026-11-27 10:00:00")
+	if err != nil {
+		t.Fatalf("判断自动停止失败：%v", err)
+	}
 	if !stopped {
-		t.Fatal("多程全部实际落地后应停止跟踪")
+		t.Fatal("多程全部实际落地满观察期后应停止跟踪")
+	}
+}
+
+// TestAutoStopSingleObservationWindowCatchesLateBatch 整票落地后观察期内冒出第二批：
+// 不应被自动停掉，且重新判定为分批（国航 999-97484273 的真实场景）。
+func TestAutoStopSingleObservationWindowCatchesLateBatch(t *testing.T) {
+	store := openTestStore(t)
+	now := "2026-11-24 14:00:00"
+	if _, err := store.CreateWebhook("分批群", "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=test",
+		true, []string{"split"}, now); err != nil {
+		t.Fatalf("创建 webhook 失败：%v", err)
+	}
+	if _, err := store.InsertShipment("160-19553936", nil, "manual", 30, now); err != nil {
+		t.Fatalf("新增跟踪失败：%v", err)
+	}
+	single := []model.Result{testResult("", 47, "2026-11-23 19:23", "实际", true)}
+	if _, err := store.ApplySuccess("160-19553936", single, now); err != nil {
+		t.Fatalf("保存失败：%v", err)
+	}
+	// 观察期内查询一次：不应被停
+	stopped, err := store.AutoStopIfComplete("160-19553936", "2026-11-25 14:10:00")
+	if err != nil || stopped {
+		t.Fatalf("观察期内不应停止跟踪：stopped=%v err=%v", stopped, err)
+	}
+	// 第二批冒出来了：重新保存后应判定为分批
+	split := []model.Result{
+		testResult("1/2", 41, "2026-11-23 19:23", "实际", true),
+		testResult("2/2", 6, "2026-11-25 09:20", "预计", true),
+	}
+	outcome, err := store.ApplySuccess("160-19553936", split, "2026-11-25 15:00:00")
+	if err != nil || !outcome.IsSplit {
+		t.Fatalf("应判定为分批：outcome=%+v err=%v", outcome, err)
+	}
+	shipment, err := store.GetShipment("160-19553936")
+	if err != nil || shipment == nil || !shipment.Enabled {
+		t.Fatalf("分批票应继续跟踪：shipment=%+v err=%v", shipment, err)
 	}
 }
 
