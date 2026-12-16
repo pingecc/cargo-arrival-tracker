@@ -450,6 +450,9 @@ func graphqlErrorMessage(raw any) string {
 // buildICargoRecords 把一个运单的追踪数据转成「每批一条」的记录。
 //
 // 有拆分明细（分批）时按拆分行输出；否则整票一行。
+// 但 iCargo 对「取消+重新订舱（改签）」也会返回多条 split：旧航程与新航程
+// 各带全量件数，合计超过整票总量——这不是分批，只保留有效航程一条
+// （与国泰适配器的 cathayCollapseRebooked 同一口径）。
 // 起飞取该行最早的计划/实际起飞，落地取最终目的站到达时间。
 func buildICargoRecords(shipment map[string]any, splits []any, now time.Time) []map[string]any {
 	origin := strings.ToUpper(strings.TrimSpace(anyval.AsString(shipment["origin_airport_code"])))
@@ -480,13 +483,19 @@ func buildICargoRecords(shipment map[string]any, splits []any, now time.Time) []
 		}}
 	}
 
-	records := make([]map[string]any, 0, len(splits))
-	total := len(splits)
-	for index, item := range splits {
+	typed := make([]map[string]any, 0, len(splits))
+	for _, item := range splits {
 		split, ok := item.(map[string]any)
 		if !ok {
 			continue
 		}
+		typed = append(typed, split)
+	}
+	typed = icargoCollapseRebooked(typed, pieces)
+
+	records := make([]map[string]any, 0, len(typed))
+	total := len(typed)
+	for index, split := range typed {
 		legs := flattenSplitDetails(split["split_details"])
 		flightNo := strings.Join(dedupeStrings(mapStrings(legs, icargoFlightOf)), "/")
 
@@ -531,6 +540,53 @@ func buildICargoRecords(shipment map[string]any, splits []any, now time.Time) []
 		})
 	}
 	return records
+}
+
+// icargoCollapseRebooked 判断多条 split 是否为「取消+重新订舱」而非分批：
+// 各条件数都已知且合计超过整票总量时，说明它们是互相替代的航程（每条都是
+// 全量），只保留一条——优先保留有实际动态（实际时间）的、航程信息更多的
+// 最后一条；其余情况（件数不全或合计不超过总量）维持原样。
+func icargoCollapseRebooked(splits []map[string]any, total *int) []map[string]any {
+	if len(splits) < 2 || total == nil || *total <= 0 {
+		return splits
+	}
+	sum := 0
+	for _, split := range splits {
+		pieces := anyval.IntPtr(split["pieces"])
+		if pieces == nil {
+			return splits // 件数不全，无法判断，维持原样
+		}
+		sum += *pieces
+	}
+	if sum <= *total {
+		return splits // 各条合计不超过总量：真正的分批
+	}
+	// 改签：保留有效航程——有实际动态的优先，其次航段更多的（真实路由），
+	// 再其次是靠后的（新订舱）。
+	kept := splits[len(splits)-1]
+	keptScore := icargoSplitScore(kept)
+	for _, split := range splits {
+		if score := icargoSplitScore(split); score >= keptScore {
+			kept, keptScore = split, score
+		}
+	}
+	return []map[string]any{kept}
+}
+
+// icargoSplitScore 给 split 打分：有实际时间（postfix A）的航段每个 1000 分，
+// 其余航段每个 1 分，用于在改签的替代航程里挑出真实有效的一条。
+func icargoSplitScore(split map[string]any) int {
+	score := 0
+	for _, leg := range flattenSplitDetails(split["split_details"]) {
+		postfix := strings.ToUpper(strings.TrimSpace(anyval.AsString(leg["milestone_time_postfix"])))
+		actual := anyval.AsMap(leg["actual_flight_data"])
+		if postfix == "A" || anyval.AsString(actual["milestone_time"]) != "" {
+			score += 1000
+		} else {
+			score++
+		}
+	}
+	return score
 }
 
 func icargoFormat(value any, now time.Time) string {
@@ -623,6 +679,7 @@ func icargoFlightOf(leg map[string]any) string {
 }
 
 // pickLegTime 取时间值与类型：实际 > 预计 > 计划。kind 为 dep 或 arr。
+// 同优先级时，起飞取最早一段、落地取最后一段（最终目的站）。
 func pickLegTime(legs []map[string]any, kind string) (any, string) {
 	priority := map[string]int{"A": 0, "E": 1, "S": 2}
 	bestPriority := 99
@@ -657,7 +714,7 @@ func pickLegTime(legs []map[string]any, kind string) (any, string) {
 		if !known {
 			rank = 9
 		}
-		if rank < bestPriority {
+		if rank < bestPriority || (kind == "arr" && rank == bestPriority) {
 			bestPriority = rank
 			bestValue = value
 			bestPostfix = postfix

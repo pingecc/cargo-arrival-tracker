@@ -87,6 +87,8 @@ func TestICargoSingleShipmentRecord(t *testing.T) {
 
 func TestICargoSplitShipmentRecords(t *testing.T) {
 	shipment := mustJSON(t, icargoShipmentJSON)
+	// 该夹具的整票件数沿用单票场景的 14，这里按真实分批改为两批合计 47
+	shipment["pieces"] = 47
 	splits := mustAnyJSON(t, icargoSplitsJSON).([]any)
 	records := buildICargoRecords(shipment, splits, time.Now())
 	if len(records) != 2 {
@@ -229,6 +231,76 @@ func TestICargoANARealShape(t *testing.T) {
 	}
 	if got := recordInt(record, "pieces"); got != 28 {
 		t.Errorf("pieces = %d", got)
+	}
+}
+
+// ANA 205-34748781 真实场景：改签不是分批。旧直飞航程（NH8490 直达，已作废）
+// 与新中转航程（NH8490/NH8059/NH0116 经 NRT-HND）各带全量 54 件，两条合计
+// 超过整票总量——应合并回一条，保留有效航程（航段更多的那条）。
+func TestICargoRebookedRoutingIsNotSplit(t *testing.T) {
+	shipment := mustJSON(t, `{
+	  "awb_number": "20534748781",
+	  "pieces": 54,
+	  "origin_airport_code": "CAN",
+	  "destination_airport_code": "YVR",
+	  "milestones": [
+	    {"milestone": "ACCEPTED", "status": "done"},
+	    {"milestone": "DEPARTED", "status": "done"}
+	  ]
+	}`)
+	splits := mustAnyJSON(t, `[
+	  {
+	    "split_number": 1,
+	    "pieces": 54,
+	    "milestone_status": "In Progress",
+	    "split_details": [
+	      {"item_id": "1", "origin_airport_code": "CAN", "milestone_status": "DEP",
+	       "milestone_time": "16-12-2026 02:45:00", "milestone_time_postfix": "S",
+	       "pieces": 54, "carrier_code": "NH", "flight_number": "8490",
+	       "actual_flight_data": null, "sub_splits": []}
+	    ]
+	  },
+	  {
+	    "split_number": 2,
+	    "pieces": 54,
+	    "milestone_status": "In Progress",
+	    "split_details": [
+	      {"item_id": "1", "origin_airport_code": "CAN", "milestone_status": "DEP",
+	       "milestone_time": "16-12-2026 02:45:00", "milestone_time_postfix": "S",
+	       "pieces": 54, "carrier_code": "NH", "flight_number": "8490",
+	       "actual_flight_data": null,
+	       "sub_splits": [
+	         {"item_id": "2", "origin_airport_code": "NRT", "milestone_status": "ARR",
+	          "milestone_time": "16-12-2026 16:00:00", "milestone_time_postfix": "S",
+	          "pieces": 54, "carrier_code": "NH", "flight_number": "8059",
+	          "actual_flight_data": null,
+	          "sub_splits": [
+	            {"item_id": "3", "origin_airport_code": "HND", "milestone_status": "ARR",
+	             "milestone_time": "16-12-2026 21:50:00", "milestone_time_postfix": "S",
+	             "pieces": 54, "carrier_code": "NH", "flight_number": "0116",
+	             "actual_flight_data": null, "sub_splits": []}
+	          ]}
+	       ]}
+	    ]
+	  }
+	]`).([]any)
+
+	records := buildICargoRecords(shipment, splits, time.Now())
+	if len(records) != 1 {
+		t.Fatalf("改签不应拆成分批，记录数 = %d：%v", len(records), records)
+	}
+	record := records[0]
+	if got := recordString(record, "flight_no"); got != "NH8490/NH8059/NH0116" {
+		t.Errorf("应保留有效航程（3 段中转），flight_no = %q", got)
+	}
+	if got := recordString(record, "batch_label"); got != "" {
+		t.Errorf("合并后不应再带批次号，batch_label = %q", got)
+	}
+	if got := recordInt(record, "pieces"); got != 54 {
+		t.Errorf("pieces = %d, want 54", got)
+	}
+	if got := recordString(record, "arrival_time"); got != "2026-12-16 21:50" {
+		t.Errorf("落地时间应取末段，arrival_time = %q", got)
 	}
 }
 
