@@ -159,6 +159,107 @@ func TestICargoPostfixKind(t *testing.T) {
 	}
 }
 
+// 297-67856165 真实场景：整票 52 件只有一个 split，但 split 内部的航段树
+// 在 TPE 分叉成 28 件与 24 件两批（各一班 CI-0032 飞往 YVR）。应拆成两批：
+// 第一批 28 件落地取目的站 Partially Arrived 的 17-12 19:00（预计），
+// 第二批 24 件落地取自身 Arrived 的 17-12 23:35（预计）。
+// 另外整票里程碑 ARRIVED 是 in progress（部分到达），状态必须是运输中而非已落地。
+func TestICargoPartialSplitInsideOneSplit(t *testing.T) {
+	shipment := mustJSON(t, `{
+	  "awb_number": "29767856165",
+	  "pieces": 52,
+	  "origin_airport_code": "CAN",
+	  "destination_airport_code": "YVR",
+	  "milestones": [
+	    {"milestone": "ACCEPTED", "status": "done"},
+	    {"milestone": "DEPARTED", "status": "done"},
+	    {"milestone": "ARRIVED", "status": "in progress"},
+	    {"milestone": "DELIVERED", "status": "to do"}
+	  ],
+	  "departure_time": "16-12-2026 08:16:00",
+	  "departure_time_postfix": "A",
+	  "arrival_time": null,
+	  "arrival_time_postfix": null
+	}`)
+	splits := mustAnyJSON(t, `[
+	  {
+	    "split_number": 1,
+	    "pieces": 52,
+	    "milestone_status": "In Progress",
+	    "split_details": [
+	      {"item_id": "149995630", "origin_airport_code": "CAN", "milestone_status": "Departed",
+	       "milestone_time": "16-12-2026 08:16:00", "milestone_time_postfix": "A",
+	       "pieces": 52, "carrier_code": "CI", "flight_number": "5894",
+	       "actual_flight_data": null, "sub_splits": []},
+	      {"item_id": "149995644", "origin_airport_code": "TPE", "milestone_status": "Partially Departed",
+	       "milestone_time": "16-12-2026 23:43:01", "milestone_time_postfix": "A",
+	       "pieces": 52, "carrier_code": null, "flight_number": null,
+	       "actual_flight_data": null,
+	       "sub_splits": [
+	         {"item_id": "149995644_149995645", "origin_airport_code": "TPE", "milestone_status": "Departed",
+	          "milestone_time": "16-12-2026 23:43:01", "milestone_time_postfix": "A",
+	          "pieces": 28, "carrier_code": "CI", "flight_number": "0032",
+	          "actual_flight_data": null, "sub_splits": []},
+	         {"item_id": "149995644_149995646", "origin_airport_code": "TPE", "milestone_status": "Arrived",
+	          "milestone_time": "17-12-2026 23:35:00", "milestone_time_postfix": "E",
+	          "pieces": 24, "carrier_code": "CI", "flight_number": "0032",
+	          "actual_flight_data": null, "sub_splits": []}
+	       ]},
+	      {"item_id": "149995638", "origin_airport_code": "YVR", "milestone_status": "Partially Arrived",
+	       "milestone_time": "17-12-2026 19:00:00", "milestone_time_postfix": "E",
+	       "pieces": 28, "carrier_code": null, "flight_number": null,
+	       "actual_flight_data": null, "sub_splits": []}
+	    ]
+	  }
+	]`).([]any)
+
+	records := buildICargoRecords(shipment, splits, time.Now())
+	if len(records) != 2 {
+		t.Fatalf("分叉应拆成 2 批，实际 %d：%v", len(records), records)
+	}
+
+	first, second := records[0], records[1]
+	if got := recordString(first, "batch_label"); got != "1/2" {
+		t.Errorf("first batch_label = %q", got)
+	}
+	if got := recordInt(first, "pieces"); got != 28 {
+		t.Errorf("first pieces = %d，期望 28", got)
+	}
+	if got := recordString(first, "flight_no"); got != "CI5894/CI0032" {
+		t.Errorf("first flight_no = %q", got)
+	}
+	if got := recordString(first, "departure_time"); got != "2026-12-16 08:16" {
+		t.Errorf("first departure_time = %q", got)
+	}
+	if got := recordString(first, "arrival_time"); got != "2026-12-17 19:00" {
+		t.Errorf("first 落地应取 28 件目的站节点的 19:00，实际 %q", got)
+	}
+	if got := recordString(first, "arrival_kind"); got != "预计" {
+		t.Errorf("first arrival_kind = %q", got)
+	}
+
+	if got := recordString(second, "batch_label"); got != "2/2" {
+		t.Errorf("second batch_label = %q", got)
+	}
+	if got := recordInt(second, "pieces"); got != 24 {
+		t.Errorf("second pieces = %d，期望 24", got)
+	}
+	if got := recordString(second, "arrival_time"); got != "2026-12-17 23:35" {
+		t.Errorf("second 落地应取 24 件自身 Arrived 的 23:35，实际 %q", got)
+	}
+	if got := recordString(second, "arrival_kind"); got != "预计" {
+		t.Errorf("second arrival_kind = %q", got)
+	}
+
+	// in progress 的 ARRIVED 不算已落地：整票状态退回 DEPARTED → 运输中。
+	if got := recordString(first, "status"); got != "运输中" {
+		t.Errorf("status = %q，期望运输中（ARRIVED 还是 in progress）", got)
+	}
+	if got := recordString(second, "status"); got != "运输中" {
+		t.Errorf("second status = %q，期望运输中", got)
+	}
+}
+
 func TestICargoChinaAirlinesDefaults(t *testing.T) {
 	adapter := NewChinaAirlinesAdapter()
 	if adapter.gateway != ICargoGateway || adapter.label != "华航" || adapter.sendBearer {

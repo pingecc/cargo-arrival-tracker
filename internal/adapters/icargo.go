@@ -493,10 +493,23 @@ func buildICargoRecords(shipment map[string]any, splits []any, now time.Time) []
 	}
 	typed = icargoCollapseRebooked(typed, pieces)
 
-	records := make([]map[string]any, 0, len(typed))
-	total := len(typed)
-	for index, split := range typed {
-		legs := flattenSplitDetails(split["split_details"])
+	// 一个 split 内部也可能再分叉（297-67856165：52 件经 TPE 后拆成
+	// 28 件与 24 件两批各飞一班 CI-0032）。先把每个 split 展开成批次。
+	type icargoBatch struct {
+		legs   []map[string]any
+		pieces *int
+	}
+	batches := make([]icargoBatch, 0, len(typed))
+	for _, split := range typed {
+		for _, group := range icargoBranchBatches(split) {
+			batches = append(batches, icargoBatch{legs: group.legs, pieces: group.pieces})
+		}
+	}
+
+	records := make([]map[string]any, 0, len(batches))
+	total := len(batches)
+	for index, batch := range batches {
+		legs := batch.legs
 		flightNo := strings.Join(dedupeStrings(mapStrings(legs, icargoFlightOf)), "/")
 
 		departureValue, _ := pickLegTime(legs, "dep")
@@ -519,7 +532,7 @@ func buildICargoRecords(shipment map[string]any, splits []any, now time.Time) []
 		if kind == "" {
 			kind = arrivalKind
 		}
-		splitPieces := anyval.IntPtr(split["pieces"])
+		splitPieces := batch.pieces
 		if splitPieces == nil {
 			splitPieces = pieces
 		}
@@ -540,6 +553,76 @@ func buildICargoRecords(shipment map[string]any, splits []any, now time.Time) []
 		})
 	}
 	return records
+}
+
+// icargoBatchGroup 一个批次的航段与件数。
+type icargoBatchGroup struct {
+	legs   []map[string]any
+	pieces *int
+}
+
+// icargoBranchBatches 把一个 split 的航段树拆成一个或多个批次。
+//
+// 树通常是单链（每层只有一个 sub_split），整树就是一批；但中转站拆批时
+// 会出现分叉节点（sub_splits 有两支以上，如 297-67856165 的 TPE 节点拆成
+// 28 件与 24 件）：此时每个分支各成一批，分支件数取分支自己的 pieces，
+// 分叉点之前的公共前段与分叉点之后件数相同的共享后段并入各批。
+func icargoBranchBatches(split map[string]any) []icargoBatchGroup {
+	splitPieces := anyval.IntPtr(split["pieces"])
+	top := rawSplitNodes(split["split_details"])
+
+	branchIndex := -1
+	for index, node := range top {
+		if len(rawSplitNodes(node["sub_splits"])) >= 2 {
+			branchIndex = index
+			break
+		}
+	}
+	if branchIndex < 0 {
+		// 单链：整树一批，件数用 split 的。
+		return []icargoBatchGroup{{legs: flattenSplitDetails(split["split_details"]), pieces: splitPieces}}
+	}
+
+	branch := top[branchIndex]
+	prefix := flattenSplitDetails(rawListForFlatten(top[:branchIndex]))
+	suffix := top[branchIndex+1:]
+
+	batches := make([]icargoBatchGroup, 0, 2)
+	for _, sub := range rawSplitNodes(branch["sub_splits"]) {
+		subPieces := anyval.IntPtr(sub["pieces"])
+		legs := append([]map[string]any{}, prefix...)
+		legs = append(legs, flattenSplitDetails(rawListForFlatten([]map[string]any{sub}))...)
+		// 分叉点之后的站点节点（如目的站的 Partially Arrived）按件数归入对应批次。
+		for _, node := range suffix {
+			nodePieces := anyval.IntPtr(node["pieces"])
+			if nodePieces != nil && subPieces != nil && *nodePieces == *subPieces {
+				legs = append(legs, flattenSplitDetails(rawListForFlatten([]map[string]any{node}))...)
+			}
+		}
+		batches = append(batches, icargoBatchGroup{legs: legs, pieces: subPieces})
+	}
+	return batches
+}
+
+// rawSplitNodes 把节点列表转成对象切片（非对象条目丢弃）。
+func rawSplitNodes(raw any) []map[string]any {
+	items := anyval.RawList(raw)
+	nodes := make([]map[string]any, 0, len(items))
+	for _, item := range items {
+		if object, ok := item.(map[string]any); ok {
+			nodes = append(nodes, object)
+		}
+	}
+	return nodes
+}
+
+// rawListForFlatten 把对象切片包回 flattenSplitDetails 需要的 []any。
+func rawListForFlatten(nodes []map[string]any) []any {
+	items := make([]any, 0, len(nodes))
+	for _, node := range nodes {
+		items = append(items, node)
+	}
+	return items
 }
 
 // icargoCollapseRebooked 判断多条 split 是否为「取消+重新订舱」而非分批：
@@ -633,7 +716,7 @@ func icargoIsDone(status any) bool {
 		return false
 	}
 	switch text {
-	case "to do", "todo", "pending", "not started", "n/a":
+	case "to do", "todo", "pending", "not started", "n/a", "in progress":
 		return false
 	}
 	return true
@@ -690,7 +773,7 @@ func pickLegTime(legs []map[string]any, kind string) (any, string) {
 		milestone := strings.ToUpper(strings.TrimSpace(anyval.AsString(leg["milestone_status"])))
 		if kind == "arr" {
 			switch milestone {
-			case "ARR", "ARRIVED", "DLV", "DELIVERED", "RCF":
+			case "ARR", "ARRIVED", "DLV", "DELIVERED", "RCF", "PARTIALLY ARRIVED":
 			default:
 				continue
 			}
