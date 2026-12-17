@@ -2,6 +2,7 @@ package excel
 
 import (
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -98,6 +99,19 @@ var trackingArrivalKinds = map[string]string{
 	"actual_arrival":    "实际",
 	"estimated_arrival": "预计",
 	"planned_arrival":   "计划",
+}
+
+// minuteTimePattern 匹配只到分钟的 "YYYY-MM-DD HH:MM"。
+var minuteTimePattern = regexp.MustCompile(`^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$`)
+
+// exportTime 把导出时间列统一成 "YYYY-MM-DD HH:MM:SS"：
+// 航司页面归一化的时间只到分钟（timestr 包），这里补上 ":00" 秒位。
+func exportTime(value string) string {
+	text := strings.TrimSpace(value)
+	if minuteTimePattern.MatchString(text) {
+		return text + ":00"
+	}
+	return text
 }
 
 // BuildTrackingWorkbook 把跟踪提单列表导出成带样式的 Excel 字节流。
@@ -389,18 +403,18 @@ func trackingValues(row TrackingRow) map[string]string {
 		"status":            row.Status,
 		"batch":             row.Batch,
 		"pieces":            strconv.Itoa(row.Pieces),
-		"departure_time":    row.DepartureTime,
-		"arrival_time":      row.ArrivalTime,
+		"departure_time":    exportTime(row.DepartureTime),
+		"arrival_time":      exportTime(row.ArrivalTime),
 		"arrival_kind":      row.ArrivalKind,
-		"actual_arrival":    row.ActualArrival,
-		"estimated_arrival": row.EstimatedArrival,
-		"planned_arrival":   row.PlannedArrival,
-		"last_checked_at":   row.LastCheckedAt,
+		"actual_arrival":    exportTime(row.ActualArrival),
+		"estimated_arrival": exportTime(row.EstimatedArrival),
+		"planned_arrival":   exportTime(row.PlannedArrival),
+		"last_checked_at":   exportTime(row.LastCheckedAt),
 		"tracking":          row.Tracking,
 		"result":            row.Result,
 		"note":              row.Note,
-		"created_at":        row.CreatedAt,
-		"next_check_at":     row.NextCheckAt,
+		"created_at":        exportTime(row.CreatedAt),
+		"next_check_at":     exportTime(row.NextCheckAt),
 		"source_url":        row.SourceURL,
 	}
 }

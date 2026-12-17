@@ -95,23 +95,23 @@ func TestBuildTrackingWorkbookContents(t *testing.T) {
 		t.Errorf("第 3 行件数 = %q", got)
 	}
 	// 起飞时间在落地时间前面，两列都要在（用户反馈过导出里缺起飞时间）。
-	if got := read("起飞时间", 3); got != "2026-11-11 18:40" {
+	if got := read("起飞时间", 3); got != "2026-11-11 18:40:00" {
 		t.Errorf("第 3 行起飞时间 = %q", got)
 	}
 	if got := read("起飞时间", 4); got != "" {
 		t.Errorf("第 4 行起飞时间应为空，实际 %q", got)
 	}
-	if got := read("最新落地", 3); got != "2026-11-13 08:10" {
+	if got := read("最新落地", 3); got != "2026-11-13 08:10:00" {
 		t.Errorf("第 3 行最新落地 = %q", got)
 	}
 	if got := read("落地类型", 3); got != "预计" {
 		t.Errorf("第 3 行落地类型 = %q", got)
 	}
 	// 没有实际落地时，实际列为空、预计列有值——收到表的人能直接看出区别。
-	if got := read("实际落地", 3); got != "2026-11-11 21:25" {
+	if got := read("实际落地", 3); got != "2026-11-11 21:25:00" {
 		t.Errorf("第 3 行实际落地 = %q", got)
 	}
-	if got := read("预计落地", 3); got != "2026-11-13 08:10" {
+	if got := read("预计落地", 3); got != "2026-11-13 08:10:00" {
 		t.Errorf("第 3 行预计落地 = %q", got)
 	}
 	if got := read("计划落地", 3); got != "" {
