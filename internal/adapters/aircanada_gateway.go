@@ -171,6 +171,22 @@ func acRecordsFromGateway(payload map[string]any) []map[string]any {
 	packageDetails := anyval.AsMap(anyval.AsMap(details["awbInfo"])["packageDetails"])
 	totalPieces, _ := anyval.Int(packageDetails["pieces"])
 
+	// 改配去重（2026-12-22 用户反馈 014-24971074：41 件整票先配 AC114 后改配
+	// AC7310，YYZ 两条 FAR 各带 41 件，被误判成 2 批共 82 件）。真分批时各批
+	// 件数之和等于整票件数；之和超过整票件数说明是同一票货的多个历史航班，
+	// 只保留最终实际承运（到达最晚）的那个航班，按整票一条记录输出。
+	if totalPieces > 0 {
+		sum := 0
+		for _, batch := range batches {
+			sum += batch.pieces
+		}
+		if sum > totalPieces {
+			last := batches[len(batches)-1]
+			last.pieces = totalPieces
+			batches = []acGatewayFlight{last}
+		}
+	}
+
 	status := acLatestStatusText(events)
 
 	records := make([]map[string]any, 0, len(batches))

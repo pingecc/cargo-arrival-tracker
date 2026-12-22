@@ -117,3 +117,54 @@ func TestACGatewayLandedWithoutBatchDetails(t *testing.T) {
 		t.Errorf("pieces = %v，期望 74", got)
 	}
 }
+
+// 2026-12-22 用户反馈 014-24971074：41 件整票 HKG→YYZ，先配 AC114 后整票改配
+// AC7310。YYZ 的 FAR 事件两条各带 41 件（41+41=82 > 整票 41），旧逻辑误判成
+// 2 批共 82 件。改配应按整票一条记录，只保留最终承运航班。
+func TestACGatewayRebookedNotSplit(t *testing.T) {
+	payload := map[string]any{
+		"trackingResponse": map[string]any{
+			"shipmentDetails": map[string]any{
+				"awb": "01424971074",
+				"routing": map[string]any{
+					"origin":      map[string]any{"station": "HKG"},
+					"destination": map[string]any{"station": "YYZ"},
+				},
+				"awbInfo": map[string]any{
+					"packageDetails": map[string]any{"pieces": 41},
+				},
+			},
+			"statusHistory": []any{
+				map[string]any{"statusDetail": map[string]any{
+					"current": "DEP", "date": "2026-12-19", "time": "11:01",
+					"stationCode": "HKG", "flight": "AC008/19DEC26", "pieces": 41}},
+				map[string]any{"statusDetail": map[string]any{
+					"current": "FAR", "date": "2026-12-20", "time": "09:47",
+					"stationCode": "YYZ", "flight": "AC114/20NOV26", "pieces": 41}},
+				map[string]any{"statusDetail": map[string]any{
+					"current": "FAR", "date": "2026-12-21", "time": "04:09",
+					"stationCode": "YYZ", "flight": "AC7310/20DEC26", "pieces": 41}},
+				map[string]any{"statusDetail": map[string]any{
+					"current": "NFD", "date": "2026-12-21", "time": "18:41",
+					"stationCode": "YYZ", "flight": "AC7310/20DEC26", "pieces": 41}},
+			},
+		},
+	}
+	records := acRecordsFromGateway(payload)
+	if len(records) != 1 {
+		t.Fatalf("改配应输出 1 条整票记录，实际 %d 条", len(records))
+	}
+	record := records[0]
+	if got := record["flight_no"]; got != "AC008/AC7310" {
+		t.Errorf("flight_no = %v，期望 AC008/AC7310", got)
+	}
+	if got := record["batch_label"]; got != "" {
+		t.Errorf("batch_label = %v，期望空（非分批）", got)
+	}
+	if got := anyvalIntValue(record["pieces"]); got != 41 {
+		t.Errorf("pieces = %v，期望 41", got)
+	}
+	if got := record["arrival_time"]; got != "2026-12-21 04:09" {
+		t.Errorf("arrival_time = %v，期望最终航班 FAR 2026-12-21 04:09", got)
+	}
+}
