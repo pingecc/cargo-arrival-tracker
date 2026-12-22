@@ -1,7 +1,7 @@
 // 设置页：连接/令牌、后端状态、快捷键说明。
 
 import {
-  $, action, api, app, bannerHtml, confirmDialog, esc, icon, setBanner, setToken, state, tag, toast,
+  $, action, api, app, bannerHtml, confirmDialog, copyText, esc, icon, setBanner, setToken, state, tag, toast,
 } from './core.js'
 
 function statusLine(label, value) {
@@ -333,8 +333,13 @@ export function mount(host) {
           <div class="conn-address" title="${esc(window.location.origin)}">${esc(window.location.origin)}</div>
           <span class="settings-note">工作台页面和接口同源，不需要填写服务器地址。</span>
           <span class="field-label">工作台令牌（WORKBENCH_TOKEN）</span>
-          <input class="input" id="settings-token" type="password" autocomplete="current-password"
-            value="${esc(state.tokenDraft)}" placeholder="未设置时留空" aria-label="工作台令牌">
+          <div class="token-row">
+            <input class="input mono" id="settings-token" type="text" autocomplete="off" autocapitalize="off" spellcheck="false"
+              value="${esc(state.tokenDraft)}" placeholder="未设置时留空" aria-label="工作台令牌">
+            <button type="button" class="btn btn-secondary btn-lg" data-action="settings-copy-token" id="settings-copy-token"
+              title="复制工作台令牌" aria-label="复制工作台令牌">${icon('copy')}复制</button>
+          </div>
+          <span class="settings-note">明文显示当前令牌，点「复制」可发给同事；对方打开登录页填入同一个令牌即可进入。</span>
           <div class="form-row">
             <button type="button" class="btn btn-primary btn-lg" data-action="settings-save" id="settings-save">${icon('link')}保存并连接</button>
             <button type="button" class="btn btn-secondary btn-lg" data-action="settings-test" id="settings-test">${icon('wifi')}测试连接</button>
@@ -408,6 +413,19 @@ export function onKey() {
 
 action('settings-save', (element) => saveSettings(element))
 action('settings-test', (element) => applyConnection(tokenInput(), element, '测试中…'))
+action('settings-copy-token', async () => {
+  const token = tokenInput()
+  if (!token) {
+    toast({
+      type: 'info',
+      title: '还没有可复制的令牌',
+      desc: '请先填写工作台令牌（后端未设置 WORKBENCH_TOKEN 时留空即可）',
+      duration: 3000,
+    })
+    return
+  }
+  await copyText(token, '工作台令牌', '同事在登录页填入同一个令牌即可进入工作台')
+})
 action('policy-save', (element) => savePolicy(element))
 action('policy-apply-interval', () => applyIntervalToAll())
 action('policy-reset', () => resetPolicy())

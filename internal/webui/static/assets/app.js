@@ -203,11 +203,15 @@ function setupHtml(message) {
       <span class="field-label">后端地址</span>
       <div class="conn-address">${esc(window.location.origin)}</div>
       <span class="field-label">工作台令牌（WORKBENCH_TOKEN）</span>
-      <input class="input" id="setup-token" type="password" autocomplete="current-password"
-        value="${esc(state.token)}" placeholder="未设置令牌时留空" aria-label="工作台令牌">
+      <div class="token-row">
+        <input class="input mono" id="setup-token" type="text" autocomplete="off" autocapitalize="off" spellcheck="false"
+          value="${esc(state.token)}" placeholder="未设置令牌时留空" aria-label="工作台令牌">
+        <button type="button" class="btn btn-secondary" data-action="setup-copy-token" id="setup-copy-token"
+          title="复制工作台令牌" aria-label="复制工作台令牌">${icon('copy')}复制</button>
+      </div>
       <span class="setup-msg" id="setup-message">${esc(message)}</span>
       <button type="button" class="btn btn-primary" data-action="setup-connect" id="setup-connect">保存并连接</button>
-      <span class="setup-hint">令牌只保存在当前浏览器 localStorage；后端未设置 WORKBENCH_TOKEN 时留空即可。</span>
+      <span class="setup-hint">令牌明文显示，只保存在当前浏览器 localStorage；后端未设置 WORKBENCH_TOKEN 时留空即可。把令牌复制给同事，对方在登录页填入同一个令牌即可进入。</span>
     </div>
   </div>`
 }
@@ -352,6 +356,20 @@ app.afterConnect = () => {
 
 action('reconnect', () => reconnect())
 action('setup-connect', () => setupConnect())
+action('setup-copy-token', async () => {
+  const input = $('#setup-token')
+  const token = input ? input.value.trim() : state.token
+  if (!token) {
+    toast({
+      type: 'info',
+      title: '还没有可复制的令牌',
+      desc: '请先填写工作台令牌（后端未设置 WORKBENCH_TOKEN 时留空即可）',
+      duration: 3000,
+    })
+    return
+  }
+  await copyText(token, '工作台令牌', '同事在登录页填入同一个令牌即可进入工作台')
+})
 action('refresh-current', () => app.reloadCurrent())
 
 /* ------------------------------------------------------------------ 事件 */

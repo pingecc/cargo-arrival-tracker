@@ -310,6 +310,10 @@ a.btn, a.btn:hover { text-decoration: none; }
 }
 .form-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .form-col { display: flex; flex-direction: column; gap: 10px; }
+.token-row { display: flex; align-items: center; gap: 8px; }
+.token-row .input { flex: 1; min-width: 0; }
+.token-row .btn { flex: none; }
+.setup-card .token-row .btn { width: auto; height: 36px; margin-top: 0; }
 
 /* ---------------------------------------------------------------- banner */
 .banner-slot:empty { display: none; }
