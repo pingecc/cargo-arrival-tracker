@@ -416,6 +416,7 @@ func cathayInputSerial(page *rod.Page, wrapperSelector, serial string, timeout t
 //   - 分批：各批件数之和 ≤ 该段总量，每批一行；
 //   - 取消后重新订舱（改签）：旧航程 Not confirm、新航程全量确认，各条件数
 //     都等于（或合计超过）该段总量——这不是分批，合并回一条，保留有效航程。
+//
 // 起飞取该批第一程、落地取该批末程（实际 > 预计 > 计划）。
 func buildCathayRecords(payload map[string]any, now time.Time) []map[string]any {
 	bookingInfo := anyval.RawList(payload["bookingInfo"])
@@ -470,6 +471,11 @@ func cathayRecordsFromBookingInfo(bookingInfo []any, payload map[string]any, now
 		}
 	}
 	shipmentStatus := cathayShipmentStatus(payload)
+	// 整票件数：分批时各条件数可能只是已到部分，工作台总箱数要用整票值。
+	totalPieces := anyval.IntPtr(payload["pieces"])
+	if totalPieces == nil {
+		totalPieces = anyval.IntPtr(legs[len(legs)-1].total)
+	}
 
 	records := make([]map[string]any, 0, count)
 	for index := 0; index < count; index++ {
@@ -515,6 +521,7 @@ func cathayRecordsFromBookingInfo(bookingInfo []any, payload map[string]any, now
 			"arrival_kind":   arrivalKind,
 			"status":         shipmentStatus,
 			"pieces":         pieces,
+			"total_pieces":   totalPieces,
 			"batch_label":    label,
 		})
 	}

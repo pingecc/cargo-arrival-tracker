@@ -947,7 +947,7 @@ func acRecordsFromStations(stations []acStationItem) []map[string]any {
 		status = "站方暂无货物动态（站方接口暂无时间数据；" + caveat + "）"
 	}
 	pieces := anyval.IntPtr(total)
-	return []map[string]any{{
+	return acWithTotalPieces([]map[string]any{{
 		"flight_no":      "",
 		"origin":         first.Station,
 		"destination":    last.Station,
@@ -957,5 +957,5 @@ func acRecordsFromStations(stations []acStationItem) []map[string]any {
 		"status":         status,
 		"pieces":         pieces,
 		"batch_label":    "",
-	}}
+	}}, total)
 }

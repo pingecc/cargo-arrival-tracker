@@ -1095,7 +1095,7 @@ const autoStopSplitWhere = `enabled = 1
 
 // landedObservationCutoff 观察期的截止线：落地时间早于该时刻才允许自动停止。
 // arrival_time 存的是「YYYY-MM-DD HH:MM」，截止线也按同样精度生成，文本比较即可。
-// now 解析失败时返回空串——SQL 里 arrival_time <= '' 恒不成立，宁可不停也不误停。
+// now 解析失败时返回空串——SQL 里 arrival_time <= ” 恒不成立，宁可不停也不误停。
 func landedObservationCutoff(now string) string {
 	landed, err := time.ParseInLocation("2006-01-02 15:04:05", strings.TrimSpace(now), time.Local)
 	if err != nil {
@@ -1595,6 +1595,14 @@ func summarizeResults(results []model.Result) resultSummary {
 	}
 	if hasPieces {
 		summary.pieces = &piecesTotal
+	}
+	// 提单整票件数优先：分批运单只到了一部分时，各批合计只是「已到件数」，
+	// 不能当总箱数（2026-12-24 用户反馈 014-25097936：整票 106 件，先到 42 件）。
+	for _, result := range results {
+		if result.OK && result.TotalPieces != nil && *result.TotalPieces > 0 {
+			summary.pieces = model.Int(*result.TotalPieces)
+			break
+		}
 	}
 	summary.isSplit = summary.okCount >= 2 && hasBatchLabel
 	summary.landed = summary.okCount > 0 && allActual

@@ -420,6 +420,7 @@ func airNZBuildRecords(bookings [][]string, events []airNZEvent, lines []string)
 		"arrival_kind":   lastArrivalKind,
 		"status":         status,
 		"pieces":         pieces,
+		"total_pieces":   pieces,
 		"batch_label":    "",
 	}
 	if firstDeparture != "" {

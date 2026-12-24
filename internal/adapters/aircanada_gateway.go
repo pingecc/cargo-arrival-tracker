@@ -61,6 +61,9 @@ func acRecordsFromGateway(payload map[string]any) []map[string]any {
 		return nil
 	}
 	origin := strings.ToUpper(timestr.Clean(anyval.AsString(anyval.AsMap(routing["origin"])["station"])))
+	// 整票件数（订舱总量）：分批时各批件数之和可能只是已到部分。
+	packageDetails := anyval.AsMap(anyval.AsMap(details["awbInfo"])["packageDetails"])
+	totalPieces, _ := anyval.Int(packageDetails["pieces"])
 
 	history := anyval.RawList(response["statusHistory"])
 
@@ -136,12 +139,12 @@ func acRecordsFromGateway(payload map[string]any) []map[string]any {
 		// FAR/AWA/NFD 事件就按已到港处理，用最新一条的实际时间作为落地时间，
 		// 避免「货已落地、轨迹里也看得到，但落地时间是空的」。
 		if arrival := acLandedArrivalTime(events, destination); arrival != "" {
-			return acLandedRecords(origin, destination, arrival, milestones, details, events)
+			return acWithTotalPieces(acLandedRecords(origin, destination, arrival, milestones, details, events), totalPieces)
 		}
 		// 在途票：statusHistory 里还没有「到达目的站」的事件，但 flightinfo / bookingInfo
 		// 已经给出预计（onTime）或计划（schedule）到达时间。用它们兜底，
 		// 否则整票会被当成「解析不到航班段」直接失败，用户只看到落地时间为空。
-		return acUpcomingRecords(response, origin, destination, milestones, events)
+		return acWithTotalPieces(acUpcomingRecords(response, origin, destination, milestones, events), totalPieces)
 	}
 	flights := make([]string, 0, len(best))
 	for flight := range best {
@@ -166,10 +169,6 @@ func acRecordsFromGateway(payload map[string]any) []map[string]any {
 	sort.SliceStable(batches, func(left, right int) bool {
 		return batches[left].arrTime < batches[right].arrTime
 	})
-
-	// 整票件数
-	packageDetails := anyval.AsMap(anyval.AsMap(details["awbInfo"])["packageDetails"])
-	totalPieces, _ := anyval.Int(packageDetails["pieces"])
 
 	// 改配去重（2026-12-22 用户反馈 014-24971074：41 件整票先配 AC114 后改配
 	// AC7310，YYZ 两条 FAR 各带 41 件，被误判成 2 批共 82 件）。真分批时各批
@@ -222,6 +221,18 @@ func acRecordsFromGateway(payload map[string]any) []map[string]any {
 			"milestones":     milestones,
 			"document_no":    acFormatAWB(anyval.AsString(details["awb"])),
 		})
+	}
+	return acWithTotalPieces(records, totalPieces)
+}
+
+// acWithTotalPieces 给记录补提单整票件数：分批运单各批 pieces 是各批件数，
+// 已到批次的合计不等于整票，工作台汇总「总箱数」要用整票值。
+func acWithTotalPieces(records []map[string]any, total int) []map[string]any {
+	if total <= 0 {
+		return records
+	}
+	for _, record := range records {
+		record["total_pieces"] = anyval.IntPtr(total)
 	}
 	return records
 }

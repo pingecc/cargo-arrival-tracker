@@ -278,6 +278,7 @@ func (q *Queryer) queryPrimary(ctx context.Context, raw string) []model.Result {
 			ArrivalKind:   model.Str(recordText(record, "arrival_kind")),
 			Status:        model.Str(recordText(record, "status")),
 			Pieces:        recordPieces(record),
+			TotalPieces:   recordPiecesKey(record, "total_pieces"),
 			BatchLabel:    model.Str(recordText(record, "batch_label")),
 			SourceURL:     model.Str(sourceURL),
 			FetchedAt:     fetchedAt,
@@ -405,6 +406,7 @@ func (q *Queryer) QueryManual(ctx context.Context, raw string, windowSeconds int
 			ArrivalKind:   model.Str(recordText(record, "arrival_kind")),
 			Status:        model.Str(recordText(record, "status")),
 			Pieces:        recordPieces(record),
+			TotalPieces:   recordPiecesKey(record, "total_pieces"),
 			BatchLabel:    model.Str(recordText(record, "batch_label")),
 			SourceURL:     model.Str(sourceURL),
 			FetchedAt:     fetchedAt,
@@ -457,7 +459,12 @@ func recordText(record map[string]any, key string) string {
 }
 
 func recordPieces(record map[string]any) *int {
-	value, exists := record["pieces"]
+	return recordPiecesKey(record, "pieces")
+}
+
+// recordPiecesKey 取适配器记录里的整数件数（可能是 *int、数字或字符串）。
+func recordPiecesKey(record map[string]any, key string) *int {
+	value, exists := record[key]
 	if !exists || value == nil {
 		return nil
 	}
@@ -612,6 +619,7 @@ func recordsToResults(
 			ArrivalKind:   model.Str(recordText(record, "arrival_kind")),
 			Status:        model.Str(recordText(record, "status")),
 			Pieces:        recordPieces(record),
+			TotalPieces:   recordPiecesKey(record, "total_pieces"),
 			BatchLabel:    model.Str(recordText(record, "batch_label")),
 			SourceURL:     model.Str(sourceURL),
 			FetchedAt:     fetchedAt,

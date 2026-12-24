@@ -6,16 +6,20 @@ package model
 
 // Result 一次查询中的一条记录（分批运单会返回多条）。
 type Result struct {
-	Seq           *int    `json:"seq"`
-	RawInput      *string `json:"raw_input"`
-	AWB           string  `json:"awb"`
-	BatchLabel    *string `json:"batch_label"`
-	AirlineCode   string  `json:"airline_code"`
-	AirlineName   string  `json:"airline_name"`
-	FlightNo      *string `json:"flight_no"`
-	Origin        *string `json:"origin"`
-	Destination   *string `json:"destination"`
-	Pieces        *int    `json:"pieces"`
+	Seq         *int    `json:"seq"`
+	RawInput    *string `json:"raw_input"`
+	AWB         string  `json:"awb"`
+	BatchLabel  *string `json:"batch_label"`
+	AirlineCode string  `json:"airline_code"`
+	AirlineName string  `json:"airline_name"`
+	FlightNo    *string `json:"flight_no"`
+	Origin      *string `json:"origin"`
+	Destination *string `json:"destination"`
+	Pieces      *int    `json:"pieces"`
+	// TotalPieces 提单整票件数（订舱总量）。分批运单里各批 Pieces 是各批件数，
+	// 已到批次的合计可能小于整票（例如 106 件只到了 42 件）；
+	// 汇总展示「总箱数」时应优先用本字段。
+	TotalPieces   *int    `json:"total_pieces"`
 	DepartureTime *string `json:"departure_time"`
 	ArrivalTime   *string `json:"arrival_time"`
 	ArrivalKind   *string `json:"arrival_kind"`

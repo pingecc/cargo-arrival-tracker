@@ -37,6 +37,10 @@ func TestACRecordsFromGatewaySplit(t *testing.T) {
 	if got := anyvalIntValue(second["pieces"]); got != 14 {
 		t.Errorf("第二批件数 = %v，期望 14", got)
 	}
+	// 整票件数随每批带出：工作台「总箱数」用整票值，不用已到批次合计。
+	if got := anyvalIntValue(first["total_pieces"]); got != 74 {
+		t.Errorf("第一批整票件数 = %v，期望 74", got)
+	}
 	if got := first["flight_no"]; got != "AC008/AC114" {
 		t.Errorf("第一批航班 = %v，期望 AC008/AC114", got)
 	}
@@ -115,6 +119,49 @@ func TestACGatewayLandedWithoutBatchDetails(t *testing.T) {
 	}
 	if got := anyvalIntValue(record["pieces"]); got != 74 {
 		t.Errorf("pieces = %v，期望 74", got)
+	}
+}
+
+// 2026-12-24 用户反馈 014-25097936：整票 106 件，先到两批共 42 件（28+14）。
+// 各批件数之和小于整票时仍是真分批，各批各带整票件数 106，
+// 不能把已到合计 42 当总箱数。
+func TestACGatewayPartialArrivalKeepsTotalPieces(t *testing.T) {
+	payload := map[string]any{
+		"trackingResponse": map[string]any{
+			"shipmentDetails": map[string]any{
+				"awb": "01425097936",
+				"routing": map[string]any{
+					"origin":      map[string]any{"station": "HKG"},
+					"destination": map[string]any{"station": "YYZ"},
+				},
+				"awbInfo": map[string]any{
+					"packageDetails": map[string]any{"pieces": 106},
+				},
+			},
+			"statusHistory": []any{
+				map[string]any{"statusDetail": map[string]any{
+					"current": "DEP", "date": "2026-12-21", "time": "11:00",
+					"stationCode": "HKG", "flight": "KZ202/21DEC26", "pieces": 106}},
+				map[string]any{"statusDetail": map[string]any{
+					"current": "FAR", "date": "2026-12-22", "time": "17:35",
+					"stationCode": "YYZ", "flight": "AC114/22DEC26", "pieces": 14}},
+				map[string]any{"statusDetail": map[string]any{
+					"current": "FAR", "date": "2026-12-23", "time": "06:28",
+					"stationCode": "YYZ", "flight": "AC122/23DEC26", "pieces": 28}},
+			},
+		},
+	}
+	records := acRecordsFromGateway(payload)
+	if len(records) != 2 {
+		t.Fatalf("应解析出 2 批，实际 %d 条", len(records))
+	}
+	if got := anyvalIntValue(records[0]["pieces"]) + anyvalIntValue(records[1]["pieces"]); got != 42 {
+		t.Errorf("各批件数合计 = %v，期望已到 42", got)
+	}
+	for index, record := range records {
+		if got := anyvalIntValue(record["total_pieces"]); got != 106 {
+			t.Errorf("第 %d 批整票件数 = %v，期望 106", index+1, got)
+		}
 	}
 }
 

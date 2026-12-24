@@ -40,6 +40,31 @@ func testResult(label string, pieces int, arrival string, kind string, ok bool) 
 	}
 }
 
+// 分批只到了一部分时，总箱数必须是提单整票件数，而不是已到批次的合计
+// （2026-12-24 用户反馈 014-25097936：整票 106 件，先到两批共 42 件）。
+func TestSummarizeResultsPrefersTotalPieces(t *testing.T) {
+	first := testResult("1/3", 28, "2026-12-22 16:04", "实际", true)
+	second := testResult("2/3", 14, "2026-12-23 06:28", "实际", true)
+	third := testResult("3/3", 64, "2026-12-26 10:00", "预计", true)
+	results := []model.Result{first, second, third}
+	for i := range results {
+		results[i].TotalPieces = model.Int(106)
+	}
+	summary := summarizeResults(results)
+	if summary.pieces == nil || *summary.pieces != 106 {
+		t.Fatalf("总箱数 = %v，期望整票 106", summary.pieces)
+	}
+
+	// 没有整票件数时退回各批合计。
+	plain := []model.Result{
+		testResult("1/2", 41, "2026-11-11 21:25", "实际", true),
+		testResult("2/2", 6, "2026-11-13 08:10", "预计", true),
+	}
+	if summary := summarizeResults(plain); summary.pieces == nil || *summary.pieces != 47 {
+		t.Fatalf("无整票件数时总箱数 = %v，期望合计 47", summary.pieces)
+	}
+}
+
 func TestStoreAddApplyAndNotify(t *testing.T) {
 	store := openTestStore(t)
 	now := "2026-11-24 14:00:00"
