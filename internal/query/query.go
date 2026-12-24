@@ -537,11 +537,16 @@ func (q *Queryer) queryAWBHub(ctx context.Context, raw string) ([]model.Result, 
 	}
 	synthetic := &rules.Rule{Code: parsed.Prefix, Name: name, Adapter: "awbhub"}
 
-	budget := 25.0
+	// AWBHub 的查询是后台队列异步做的（2026-12-24 起），提交后要等一会儿才有结果：
+	// 实测 014 这类要 30~40 秒，所以这里给足 150 秒，不再沿用主查询的短预算。
+	budget := 150.0
 	if q.Settings != nil && q.Settings.FetchTimeout > 0 {
 		budget = q.Settings.FetchTimeout * 2
-		if budget > 60 {
-			budget = 60
+		if budget < 150 {
+			budget = 150
+		}
+		if budget > 180 {
+			budget = 180
 		}
 	}
 	started := time.Now()

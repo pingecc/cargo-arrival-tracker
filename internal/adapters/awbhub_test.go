@@ -189,3 +189,39 @@ func TestAWBHubAdapterFetch(t *testing.T) {
 		t.Fatal("404 时应当返回错误")
 	}
 }
+
+// 2026-12-24 AWBHub 改版后的真实行：日期是「12月23日」，目的地还没到所以
+// 到达时间是「—」，状态列是航司事件文案（CIE at YVR / Departed from YVR）。
+func TestAWBHubNewFlightRows(t *testing.T) {
+	rows := [][]string{
+		{"AC008 FLIGHT", "HKG 香港 YVR 温哥华", "ATD 12月23日 · 11:13 STD 2026年12月23日", "—", "—", "计划装载 27 件 · 660 kg 已起飞 — 已到达 —", "CIE at YVR 事件 7"},
+		{"AC112 FLIGHT 当前运输段", "YVR 温哥华 YYZ 多伦多", "ATD 12月23日 · 12:45 STD 2026年12月23日", "—", "—", "计划装载 27 件 · 660 kg 已起飞 — 已到达 —", "Departed from YVR 事件 2"},
+	}
+	legs := awbhubParseRows(rows)
+	if len(legs) != 2 {
+		t.Fatalf("应解析出 2 段航班，实际 %d", len(legs))
+	}
+	records := awbhubBuildRecord(legs, "HKG YYZ 27 件 / 660 kg 运输途中 已完成 运输中 计划中")
+	if len(records) != 1 {
+		t.Fatalf("应合并成 1 条记录，实际 %d: %+v", len(records), records)
+	}
+	record := records[0]
+	if record["flight_no"] != "AC008/AC112" {
+		t.Errorf("flight_no = %v", record["flight_no"])
+	}
+	if record["origin"] != "HKG" || record["destination"] != "YYZ" {
+		t.Errorf("route = %v -> %v", record["origin"], record["destination"])
+	}
+	if departure, _ := record["departure_time"].(string); !strings.Contains(departure, "-12-23 11:13") {
+		t.Errorf("departure_time = %q", departure)
+	}
+	if arrival, _ := record["arrival_time"].(string); arrival != "" {
+		t.Errorf("最终目的站还没到，arrival_time 应为空，实际 %q", arrival)
+	}
+	if record["pieces"] != 27 {
+		t.Errorf("pieces = %v", record["pieces"])
+	}
+	if record["status"] != "运输中" {
+		t.Errorf("status = %v", record["status"])
+	}
+}

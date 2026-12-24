@@ -157,6 +157,27 @@ const awbhubExtractJS = `() => {
   });
 }`
 
+// awbhubSubmitJS 在 AWBHub 首页填主运单号并提交。
+//
+// 2026-12-24 改版后，结果页只会轮询一个已经排队的查询；直接打开
+// /zh-cn/track/{awb}（没有先提交过）一直显示「正在获取最新的共享货运状态…」，
+// 不会自己入队。必须先像用户一样在首页表单里提交一次，查询才会在后台异步执行，
+// 结果页再通过刷新拿到航司数据。表单里那个查询按钮带 Next.js server action，
+// 所以走真实的 input 事件 + 表单 submit button 点击，不能用普通 GET。
+const awbhubSubmitJS = `(awb) => {
+  const input = document.querySelector('#home-mawb-number');
+  if (!input) return JSON.stringify({ ok: false, reason: 'input-missing' });
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+  setter.call(input, awb);
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  input.dispatchEvent(new Event('change', { bubbles: true }));
+  const form = input.closest('form');
+  const submit = form && form.querySelector('button[type=submit]');
+  if (!submit) return JSON.stringify({ ok: false, reason: 'submit-missing' });
+  submit.click();
+  return JSON.stringify({ ok: true, value: input.value });
+}`
+
 func (a *AWBHubAdapter) ensureBrowser() (*rod.Browser, error) {
 	if a.browser != nil {
 		if _, err := a.browser.Version(); err == nil {
@@ -197,14 +218,66 @@ func (a *AWBHubAdapter) fetchBrowser(ctx context.Context, target, awbNumber stri
 		return nil, false, Errorf("打开 AWBHub 页面失败：%v", err)
 	}
 	defer func() { _ = page.Close() }()
-	page = page.Context(ctx).Timeout(60 * time.Second)
+	page = page.Context(ctx).Timeout(150 * time.Second)
 
-	if err := page.Navigate(target); err != nil {
+	// AWBHub 的查询是队列异步执行的：先在首页提交一次，结果页才会开始轮询。
+	// 直接打开结果页拿不到数据（2026-12-24 起）。
+	home := strings.TrimRight(awbhubBaseURL, "/") + "/zh-cn/track"
+	if err := page.Navigate(home); err != nil {
 		return nil, false, Errorf("打开 AWBHub 失败：%v", err)
 	}
 	_ = page.WaitLoad()
+	if _, err := page.Timeout(20 * time.Second).Element("#home-mawb-number"); err != nil {
+		return nil, false, Errorf("AWBHub 查询表单未加载出来：%v", shortenError(err))
+	}
+	// 表单刚出现时 Next.js 可能还没水合完，留一点时间给按钮挂上事件。
+	if !sleepWithContext(ctx, 800*time.Millisecond) {
+		return nil, false, ctx.Err()
+	}
+	submitted, evalErr := page.Eval(awbhubSubmitJS, awbNumber)
+	if evalErr != nil {
+		return nil, false, Errorf("在 AWBHub 提交查询失败：%v", shortenError(evalErr))
+	}
+	if raw := submitted.Value.Str(); !strings.Contains(raw, `"ok":true`) {
+		return nil, false, Errorf("在 AWBHub 提交查询失败：%s", raw)
+	}
+	log.Printf("AWBHub %s 已提交查询，等待异步结果（最多 120 秒）", awbNumber)
 
-	deadline := time.Now().Add(35 * time.Second)
+	// AWBHub 的查询在后台队列里异步执行。结果页靠前端轮询 /bff/tracking/{awb}，
+	// 状态变化后再 router.refresh；实测无头浏览器里页面经常停在「已进入队列」
+	// 不刷新。所以这里直接轮询同一个公开 BFF 接口，确认 hasShipment 后再重新
+	// 打开结果页，拿水合后的完整航班表。
+	pollDeadline := time.Now().Add(120 * time.Second)
+	shipmentReady := false
+	for time.Now().Before(pollDeadline) {
+		if err := ctx.Err(); err != nil {
+			return nil, false, err
+		}
+		ready, finished, pollErr := a.awbhubPollState(ctx, awbNumber)
+		if pollErr != nil {
+			log.Printf("AWBHub %s 状态轮询失败：%v", awbNumber, pollErr)
+		} else if ready {
+			shipmentReady = true
+			break
+		} else if finished {
+			return nil, false, nil
+		}
+		if !sleepWithContext(ctx, 1500*time.Millisecond) {
+			return nil, false, ctx.Err()
+		}
+	}
+	if !shipmentReady {
+		log.Printf("AWBHub %s 未取到航班数据（查询未在 120 秒内完成，或该运单无数据）", awbNumber)
+		return nil, false, nil
+	}
+
+	if err := page.Navigate(target); err != nil {
+		return nil, false, Errorf("打开 AWBHub 结果页失败：%v", err)
+	}
+	_ = page.WaitLoad()
+
+	// 结果页是服务端渲染 + 水合后才有完整航班表，给水合留一点时间。
+	deadline := time.Now().Add(25 * time.Second)
 	var lastText string
 	var lastRows [][]string
 	loggedWait := false
@@ -252,6 +325,50 @@ func (a *AWBHubAdapter) fetchBrowser(ctx context.Context, target, awbNumber stri
 	// 等满超时仍只有加载提示/空壳：按「没有可用数据」处理，避免误报成解析失败
 	log.Printf("AWBHub %s 未取到航班数据（页面仍在加载或该运单无数据）", awbNumber)
 	return nil, false, nil
+}
+
+// awbhubPollState 查 AWBHub 的公开跟踪状态。「ready」=航司数据已拿到；
+// 「finished」=后台查询已结束但没有运单数据。
+func (a *AWBHubAdapter) awbhubPollState(ctx context.Context, awbNumber string) (ready, finished bool, err error) {
+	target := strings.TrimRight(awbhubBaseURL, "/") + "/bff/tracking/" + url.PathEscape(awbNumber)
+	requestCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	request, err := http.NewRequestWithContext(requestCtx, http.MethodGet, target, nil)
+	if err != nil {
+		return false, false, err
+	}
+	request.Header.Set("Accept", "application/json")
+	response, err := a.client.Do(request)
+	if err != nil {
+		return false, false, err
+	}
+	defer func() { _ = response.Body.Close() }()
+	if response.StatusCode == http.StatusNotFound {
+		// 还没入队时 AWBHub 返回 404 {"error":{"code":"NOT_FOUND"}}，接着等。
+		return false, false, nil
+	}
+	if response.StatusCode != http.StatusOK {
+		return false, false, Errorf("AWBHub 状态接口 HTTP %d", response.StatusCode)
+	}
+	raw, err := io.ReadAll(io.LimitReader(response.Body, 1<<20))
+	if err != nil {
+		return false, false, err
+	}
+	var state struct {
+		RefreshState  string `json:"refreshState"`
+		LookupOutcome string `json:"lookupOutcome"`
+		HasShipment   bool   `json:"hasShipment"`
+	}
+	if err := json.Unmarshal(raw, &state); err != nil {
+		return false, false, Errorf("AWBHub 状态接口返回异常：%v", err)
+	}
+	if state.HasShipment {
+		return true, false, nil
+	}
+	if state.RefreshState == "IDLE" && state.LookupOutcome != "" {
+		return false, true, nil
+	}
+	return false, false, nil
 }
 
 // ParseAWBHub 从 AWBHub 页面解析出一条记录（整票一个批次，落地取末段）。
