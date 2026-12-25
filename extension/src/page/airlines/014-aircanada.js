@@ -198,6 +198,24 @@
     const packageDetails = asMap(asMap(details.awbInfo).packageDetails);
     const totalPieces = toInt(packageDetails.pieces);
     const status = latestStatus(events);
+
+    // 部分到达 + 剩余在途（2026-12-25 用户反馈 014-24865842：整票 20 件，
+    // 12 件已到 YYZ，剩余 8 件改配 AC7310 预计 12-28 到）。已到合计小于整票时，
+    // 从 flightinfo / bookingInfo 找剩余件数的航班补一条在途批次。
+    const arrivedSum = batches.reduce((sum, batch) => sum + batch.pieces, 0);
+    if (totalPieces > 0 && arrivedSum > 0 && arrivedSum < totalPieces) {
+      const arrivedFlights = new Set(batches.map((batch) => batch.flight));
+      const remaining = remainingUpcoming(response, destination, arrivedFlights);
+      if (remaining.arrival) {
+        batches.push({
+          flight: remaining.flight,
+          arrival_time: remaining.arrival,
+          arrival_kind: remaining.kind,
+          pieces: totalPieces - arrivedSum,
+        });
+        batches.sort((left, right) => left.arrival_time.localeCompare(right.arrival_time));
+      }
+    }
     const total = batches.length;
 
     return batches.map((batch, index) => AT.records.make({
@@ -206,11 +224,63 @@
       destination,
       departure_time: firstDeparture,
       arrival_time: batch.arrival_time,
-      arrival_kind: '实际',
+      arrival_kind: batch.arrival_kind || '实际',
       status,
       pieces: batch.pieces > 0 ? batch.pieces : totalPieces,
       batch_label: total > 1 ? `${index + 1}/${total}` : '',
     }, now));
+  }
+
+  /** 剩余在途件数的航班：先 flightinfo（预计/计划），再 bookingInfo（计划），
+   *  排除已经实际到达的航班。 */
+  function remainingUpcoming(response, destination, exclude) {
+    const flightInfo = asMap(response.flightinfo);
+    let best = { flight: '', arrival: '', kind: '' };
+    for (const raw of asList(flightInfo.segments)) {
+      const segment = asMap(raw);
+      const flight = normalizeFlight(segment.flight);
+      if (flight && exclude.has(flight)) continue;
+      for (const rawLeg of asList(segment.legs)) {
+        const destinationLeg = asMap(asMap(rawLeg).destination);
+        if (stationCode(destinationLeg.station) !== destination) continue;
+        const arrival = pointValue(
+          timePoint(destinationLeg.onTime, '预计'),
+          timePoint(destinationLeg.schedule, '计划'),
+        );
+        if (!arrival.value || arrival.value <= best.arrival) continue;
+        best = { flight, arrival: arrival.value, kind: arrival.kind };
+      }
+    }
+    if (best.arrival) return best;
+    const booking = asMap(response.bookingInfo);
+    for (const raw of asList(booking.segments)) {
+      const segment = asMap(raw);
+      if (stationCode(asMap(segment.destination).station) !== destination) continue;
+      const info = asMap(segment.flightInfo);
+      const flight = normalizeFlight(info.flight);
+      if (flight && exclude.has(flight)) continue;
+      const arrival = bookingArrival(info);
+      if (!arrival || arrival <= best.arrival) continue;
+      best = { flight, arrival, kind: '计划' };
+    }
+    return best;
+  }
+
+  /** 订舱段到达时间：flightInfo.date 是起飞日期，跨天到达（到达时刻早于起飞
+   *  时刻，如 12-27 21:30 起飞、12-28 04:10 到达）加一天。 */
+  function bookingArrival(info) {
+    const date = str(info.date);
+    const arrive = str(asMap(info.arrival).time);
+    if (!date || !arrive) return '';
+    const depart = str(asMap(info.departure).time);
+    if (depart && arrive < depart) {
+      const parsed = new Date(`${date}T00:00:00Z`);
+      if (!Number.isNaN(parsed.getTime())) {
+        parsed.setUTCDate(parsed.getUTCDate() + 1);
+        return joinTime(parsed.toISOString().slice(0, 10), arrive);
+      }
+    }
+    return joinTime(date, arrive);
   }
 
   /** 在途票兜底：flightinfo 的最终到港段，实际(inTime) > 预计(onTime) > 计划(schedule)。 */

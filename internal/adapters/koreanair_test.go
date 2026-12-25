@@ -185,7 +185,7 @@ func TestKoreanAirSplitBatchesBySegment(t *testing.T) {
 		{"origin": "ICN", "destination": "YYZ", "fltDetail": map[string]any{"fltNo": "0077"}},
 		{"origin": "ICN", "destination": "YYZ", "fltDetail": map[string]any{"fltNo": "0077"}},
 	}
-	batches := koreanAirSplitBatches(legs)
+	batches, splitAt := koreanAirSplitBatches(legs)
 	if len(batches) != 2 {
 		t.Fatalf("批次数 = %d", len(batches))
 	}
@@ -195,6 +195,55 @@ func TestKoreanAirSplitBatchesBySegment(t *testing.T) {
 	if batches[1][0]["origin"] != "HKG" {
 		t.Fatal("只出现一次的航段应被所有批次复用")
 	}
+	if splitAt != 1 {
+		t.Fatalf("拆批航段下标 = %d，期望 1（ICN-YYZ 出现两条）", splitAt)
+	}
+}
+
+// TestKoreanAirSplitOnFirstLeg 180-60538052 用户反馈：头程 PVG-ICN 分批
+// （KE0316 14 件 + KE0886 4 件），二程 ICN-YYZ 复用同一趟 KE0285（18 件）。
+// 件数必须按各批头程算（14/4，合计 18），不能每批都取二程的整票 18 件。
+func TestKoreanAirSplitOnFirstLeg(t *testing.T) {
+	body := mustJSON(t, `{
+	  "payLoad": [{
+	    "awbPrefix": "180", "awbDocNo": "60538052",
+	    "origin": "PVG", "destination": "YYZ", "pieces": 18,
+	    "fltDetails": [
+	      {"fltDetail": {"carCode": "KE", "fltNo": "0316"},
+	       "origin": "PVG", "destination": "ICN", "pieces": 14, "routeNo": "0",
+	       "actualDepDate": "25 Dec 2026 03:05", "actualArrvlDate": "25 Dec 2026 06:10"},
+	      {"fltDetail": {"carCode": "KE", "fltNo": "0886"},
+	       "origin": "PVG", "destination": "ICN", "pieces": 4, "routeNo": "0",
+	       "actualDepDate": "25 Dec 2026 13:35", "actualArrvlDate": "25 Dec 2026 16:38"},
+	      {"fltDetail": {"carCode": "KE", "fltNo": "0285"},
+	       "origin": "ICN", "destination": "YYZ", "pieces": 18, "routeNo": "0",
+	       "depDate": "25 Dec 2026 23:40", "arrvlDate": "26 Dec 2026 05:05"}
+	    ]
+	  }]
+	}`)
+	records := buildKoreanAirRecords(koreanAirFirstShipment(body))
+	if len(records) != 2 {
+		t.Fatalf("应按头程拆成 2 批，实际 %d", len(records))
+	}
+	first, second := records[0], records[1]
+	if got := recordInt(first, "pieces"); got != 14 {
+		t.Errorf("第一批件数 = %d，期望 14（本批头程 KE0316）", got)
+	}
+	if got := recordInt(second, "pieces"); got != 4 {
+		t.Errorf("第二批件数 = %d，期望 4（本批头程 KE0886）", got)
+	}
+	if got := recordString(first, "flight_no"); got != "KE0316/KE0285" {
+		t.Errorf("第一批航班 = %q", got)
+	}
+	if got := recordString(second, "flight_no"); got != "KE0886/KE0285" {
+		t.Errorf("第二批航班 = %q", got)
+	}
+	// 二程是共享航段：两批的到达时间都取 KE0285 的计划到达。
+	for index, record := range records {
+		if got := recordString(record, "arrival_time"); got != "2026-12-26 05:05" {
+			t.Errorf("第 %d 批到达 = %q，期望 KE0285 的 2026-12-26 05:05", index+1, got)
+		}
+	}
 }
 
 func TestKoreanAirSplitBatchesByRouteNo(t *testing.T) {
@@ -202,7 +251,7 @@ func TestKoreanAirSplitBatchesByRouteNo(t *testing.T) {
 		{"origin": "HKG", "destination": "ICN", "routeNo": "0"},
 		{"origin": "HKG", "destination": "ICN", "routeNo": "1"},
 	}
-	if batches := koreanAirSplitBatches(legs); len(batches) != 2 {
+	if batches, _ := koreanAirSplitBatches(legs); len(batches) != 2 {
 		t.Fatalf("按 routeNo 应拆成 2 批，实际 %d", len(batches))
 	}
 }

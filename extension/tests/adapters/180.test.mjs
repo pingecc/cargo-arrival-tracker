@@ -60,6 +60,39 @@ test('大韩 180：按 routeNo 拆批', async () => {
   assert.equal(records[0].arrival_time, '2026-11-13 11:00');
 });
 
+// 180-60538052 用户反馈：头程 PVG-ICN 分批（KE0316 14 件 + KE0886 4 件），
+// 二程 ICN-YYZ 复用同一趟 KE0285（18 件）。件数按各批头程算，不能每批取二程整票 18。
+test('大韩 180：头程分批、二程共用同一趟时件数取头程', async () => {
+  const { parse } = await loadAdapter('../../src/page/airlines/180-koreanair.js', '180');
+  const records = parse({
+    origin: 'PVG', destination: 'YYZ', pieces: 18,
+    fltDetails: [
+      leg({
+        fltDetail: { carCode: 'KE', fltNo: '0316' },
+        origin: 'PVG', destination: 'ICN', pieces: 14,
+        depDate: '2512260340', actualDepDate: '2512260305',
+        arrvlDate: '2512260620', actualArrvlDate: '2512260610',
+      }),
+      leg({
+        fltDetail: { carCode: 'KE', fltNo: '0886' },
+        origin: 'PVG', destination: 'ICN', pieces: 4,
+        depDate: '2512261310', actualDepDate: '2512261335',
+        arrvlDate: '2512261600', actualArrvlDate: '2512261638',
+      }),
+      leg({
+        fltDetail: { carCode: 'KE', fltNo: '0285' },
+        origin: 'ICN', destination: 'YYZ', pieces: 18,
+        depDate: '2512262340', arrvlDate: '2612260505',
+      }),
+    ],
+  }, NOW);
+  assert.equal(records.length, 2);
+  assert.deepEqual(records.map((record) => record.pieces), [14, 4]);
+  assert.deepEqual(records.map((record) => record.flight_no), ['KE0316/KE0285', 'KE0886/KE0285']);
+  assert.equal(records[0].arrival_time, '2026-12-26 05:05');
+  assert.equal(records[1].arrival_time, '2026-12-26 05:05');
+});
+
 test('大韩 180：紧凑日期容错', async () => {
   const { parse } = await loadAdapter('../../src/page/airlines/180-koreanair.js', '180');
   const records = parse({

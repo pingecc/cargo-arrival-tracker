@@ -90,6 +90,39 @@ test('加航 014：只有订舱计划时取计划时间并标「计划」', () =
   assert.equal(record.pieces, null);
 });
 
+// 2026-12-25 用户反馈 014-24865842：整票 20 件，12 件已到（FAR 实际），
+// 剩余 8 件改配 AC7310，订舱计划 12-28 04:10 到。应补一条在途批次，
+// 到达跨天（12-27 21:30 起飞）自动归到 12-28。
+test('加航 014：部分到达补一条剩余件数的在途批次', () => {
+  const payload = {
+    trackingResponse: {
+      shipmentDetails: {
+        routing: { origin: { station: 'HKG' }, destination: { station: 'YYZ' } },
+        awbInfo: { packageDetails: { pieces: 20 } },
+      },
+      statusHistory: [
+        { statusDetail: { current: 'DEP', date: '2026-12-22', time: '11:27', stationCode: 'HKG', flight: 'AC008/22DEC26', pieces: 20 } },
+        { statusDetail: { current: 'FAR', date: '2026-12-23', time: '01:55', stationCode: 'YYZ', flight: 'AC7304/23DEC26', pieces: 12 } },
+      ],
+      bookingInfo: {
+        segments: [
+          { destination: { station: 'YVR' }, flightInfo: { flight: 'AC008/22DEC26', date: '2026-12-22', departure: { time: '11:27' }, arrival: { time: '07:34' } } },
+          { destination: { station: 'YYZ' }, flightInfo: { flight: 'AC7310/27DEC26', date: '2026-12-27', departure: { time: '21:30' }, arrival: { time: '04:10' } } },
+        ],
+      },
+    },
+  };
+  const records = parse(payload, NOW);
+  assert.equal(records.length, 2);
+  assert.deepEqual(records.map((record) => record.pieces), [12, 8]);
+  assert.equal(records[0].arrival_time, '2026-12-23 01:55');
+  assert.equal(records[0].arrival_kind, '实际');
+  assert.equal(records[1].flight_no, 'AC008/AC7310');
+  assert.equal(records[1].arrival_time, '2026-12-28 04:10');
+  assert.equal(records[1].arrival_kind, '计划');
+  assert.deepEqual(records.map((record) => record.batch_label), ['1/2', '2/2']);
+});
+
 test('加航 014：flightinfo 只有计划班期（schedule）也能落地', () => {
   const payload = {
     trackingResponse: {

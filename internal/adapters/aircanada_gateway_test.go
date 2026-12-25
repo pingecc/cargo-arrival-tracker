@@ -215,3 +215,77 @@ func TestACGatewayRebookedNotSplit(t *testing.T) {
 		t.Errorf("arrival_time = %v，期望最终航班 FAR 2026-12-21 04:09", got)
 	}
 }
+
+// 2026-12-25 用户反馈 014-24865842：整票 20 件 HKG→YYZ，12 件已到（FAR 实际），
+// 剩余 8 件改配 AC7310，订舱计划 12-28 04:10 到。应补一条在途批次（8 件、
+// 计划到达），整票不算已落地。
+func TestACGatewayPartialArrivalAppendsRemaining(t *testing.T) {
+	payload := map[string]any{
+		"trackingResponse": map[string]any{
+			"shipmentDetails": map[string]any{
+				"awb": "01424865842",
+				"routing": map[string]any{
+					"origin":      map[string]any{"station": "HKG"},
+					"destination": map[string]any{"station": "YYZ"},
+				},
+				"awbInfo": map[string]any{
+					"packageDetails": map[string]any{"pieces": 20},
+				},
+			},
+			"statusHistory": []any{
+				map[string]any{"statusDetail": map[string]any{
+					"current": "DEP", "date": "2026-12-22", "time": "11:27",
+					"stationCode": "HKG", "flight": "AC008/22DEC26", "pieces": 20}},
+				map[string]any{"statusDetail": map[string]any{
+					"current": "FAR", "date": "2026-12-23", "time": "01:55",
+					"stationCode": "YYZ", "flight": "AC7304/23DEC26", "pieces": 12}},
+			},
+			"bookingInfo": map[string]any{
+				"segments": []any{
+					map[string]any{
+						"destination": map[string]any{"station": "YVR"},
+						"flightInfo": map[string]any{
+							"flight": "AC008/22DEC26", "date": "2026-12-22",
+							"departure": map[string]any{"time": "11:27"},
+							"arrival":   map[string]any{"time": "07:34"},
+						},
+					},
+					map[string]any{
+						"destination": map[string]any{"station": "YYZ"},
+						"flightInfo": map[string]any{
+							"flight": "AC7310/27DEC26", "date": "2026-12-27",
+							"departure": map[string]any{"time": "21:30"},
+							"arrival":   map[string]any{"time": "04:10"},
+						},
+					},
+				},
+			},
+		},
+	}
+	records := acRecordsFromGateway(payload)
+	if len(records) != 2 {
+		t.Fatalf("应输出 2 批（已到 12 件 + 在途 8 件），实际 %d 条", len(records))
+	}
+	first, second := records[0], records[1]
+	if got := anyvalIntValue(first["pieces"]); got != 12 {
+		t.Errorf("第一批件数 = %v，期望 12", got)
+	}
+	if got := anyvalIntValue(second["pieces"]); got != 8 {
+		t.Errorf("第二批件数 = %v，期望 8（整票 20 减已到 12）", got)
+	}
+	if got := second["flight_no"]; got != "AC008/AC7310" {
+		t.Errorf("第二批航班 = %v，期望 AC008/AC7310", got)
+	}
+	if got := second["arrival_time"]; got != "2026-12-28 04:10" {
+		t.Errorf("第二批到达 = %v，期望订舱计划 2026-12-28 04:10", got)
+	}
+	if got := second["arrival_kind"]; got != "计划" {
+		t.Errorf("第二批到达口径 = %v，期望 计划", got)
+	}
+	if got := second["batch_label"]; got != "2/2" {
+		t.Errorf("第二批 batch_label = %v，期望 2/2", got)
+	}
+	if got := anyvalIntValue(first["total_pieces"]); got != 20 {
+		t.Errorf("整票件数 = %v，期望 20", got)
+	}
+}

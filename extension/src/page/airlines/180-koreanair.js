@@ -239,7 +239,7 @@
         if (!groups.has(key)) groups.set(key, []);
         groups.get(key).push(leg);
       }
-      return [...groups.keys()].sort().map((key) => groups.get(key));
+      return { batches: [...groups.keys()].sort().map((key) => groups.get(key)), splitIndex: -1 };
     }
 
     const order = [];
@@ -252,8 +252,12 @@
       }
       segments.get(key).push(leg);
     }
-    if (!order.length) return [];
+    if (!order.length) return { batches: [], splitIndex: -1 };
     const count = Math.max(...order.map((key) => segments.get(key).length));
+    let splitIndex = 0;
+    order.forEach((key, position) => {
+      if (segments.get(key).length > segments.get(order[splitIndex]).length) splitIndex = position;
+    });
     const batches = [];
     for (let index = 0; index < count; index += 1) {
       const batch = [];
@@ -263,7 +267,7 @@
       }
       batches.push(batch);
     }
-    return batches;
+    return { batches, splitIndex };
   }
 
   function batchStatus(leg, shipment) {
@@ -280,11 +284,14 @@
   function buildRecords(shipment, now = new Date()) {
     const legs = extractLegs(shipment);
     if (!legs.length) return [];
-    const batches = splitBatches(legs);
+    const { batches, splitIndex } = splitBatches(legs);
     const total = batches.length;
     return batches.map((batch, index) => {
       const first = batch[0];
       const last = batch[batch.length - 1];
+      // 件数取「真正拆批的那一段」：头程分批、二程共用同一趟时（如 180-60538052），
+      // 末段件数是整票合计，不能拿来当各批件数。
+      const piecesLeg = splitIndex >= 0 && splitIndex < batch.length ? batch[splitIndex] : last;
       const arrival = pickArrival(last);
       const flights = [];
       for (const leg of batch) {
@@ -295,7 +302,7 @@
         flight_no: flights.join('/'),
         origin: (str(first.origin) || str(shipment.origin)).toUpperCase(),
         destination: (str(last.destination) || str(shipment.destination)).toUpperCase(),
-        pieces: asInt(last.pieces, shipment.pieces),
+        pieces: asInt(piecesLeg.pieces, shipment.pieces),
         departure_time: dateTime(pick(first, 'dep')),
         arrival_time: dateTime(arrival.value),
         arrival_kind: arrival.kind,

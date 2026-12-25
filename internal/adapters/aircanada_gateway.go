@@ -3,6 +3,7 @@ package adapters
 import (
 	"sort"
 	"strings"
+	"time"
 
 	"arrivaltracker/internal/anyval"
 	"arrivaltracker/internal/timestr"
@@ -170,19 +171,41 @@ func acRecordsFromGateway(payload map[string]any) []map[string]any {
 		return batches[left].arrTime < batches[right].arrTime
 	})
 
+	arrived := map[string]bool{}
+	for _, batch := range batches {
+		arrived[batch.flight] = true
+	}
+	sum := 0
+	for _, batch := range batches {
+		sum += batch.pieces
+	}
 	// 改配去重（2026-12-22 用户反馈 014-24971074：41 件整票先配 AC114 后改配
-	// AC7310，YYZ 两条 FAR 各带 41 件，被误判成 2 批共 82 件）。真分批时各批
-	// 件数之和等于整票件数；之和超过整票件数说明是同一票货的多个历史航班，
-	// 只保留最终实际承运（到达最晚）的那个航班，按整票一条记录输出。
+	// AC7310，YYZ 两条 FAR 各带 41 件，被误判成 2 批共 82 件）。已到件数之和
+	// 超过整票件数说明是同一票货的多个历史航班，只保留最终实际承运（到达最晚）
+	// 的那个航班，按整票一条记录输出。
 	if totalPieces > 0 {
-		sum := 0
-		for _, batch := range batches {
-			sum += batch.pieces
-		}
 		if sum > totalPieces {
 			last := batches[len(batches)-1]
 			last.pieces = totalPieces
 			batches = []acGatewayFlight{last}
+		}
+	}
+	// 部分到达 + 剩余在途（2026-12-25 用户反馈 014-24865842：整票 20 件，
+	// 12 件已到 YYZ，剩余 8 件改配 AC7310 预计 12-28 到）。已到各批合计小于
+	// 整票时，从 flightinfo / bookingInfo 找剩余件数的航班补一条在途批次，
+	// 否则整票会被当成「12 件已全部到齐」提前落地、停止跟踪。
+	if totalPieces > 0 && len(batches) > 0 && sum < totalPieces {
+		if flight, arrival, kind := acUpcomingRemaining(response, destination, arrived); arrival != "" {
+			batches = append(batches, acGatewayFlight{
+				flight:      flight,
+				arrStation:  destination,
+				arrTime:     arrival,
+				pieces:      totalPieces - sum,
+				arrivalKind: kind,
+			})
+			sort.SliceStable(batches, func(left, right int) bool {
+				return batches[left].arrTime < batches[right].arrTime
+			})
 		}
 	}
 
@@ -195,7 +218,11 @@ func acRecordsFromGateway(payload map[string]any) []map[string]any {
 			// 首段航班号：起运站 DEP 的航班（如 AC008）
 			for _, item := range events {
 				if item.code == acStatusDep && origin != "" && item.station == origin && item.flight != "" {
-					flight = item.flight + "/" + batch.flight
+					if batch.flight != "" {
+						flight = item.flight + "/" + batch.flight
+					} else {
+						flight = item.flight
+					}
 					break
 				}
 			}
@@ -223,6 +250,74 @@ func acRecordsFromGateway(payload map[string]any) []map[string]any {
 		})
 	}
 	return acWithTotalPieces(records, totalPieces)
+}
+
+// acUpcomingRemaining 剩余在途件数的航班与到达时间：先 flightinfo（可带预计
+// onTime），再退到 bookingInfo（只有计划）；排除已经实际到达的航班。
+func acUpcomingRemaining(response map[string]any, destination string, exclude map[string]bool) (string, string, string) {
+	var bestFlight, bestArrival, bestKind string
+	for _, raw := range anyval.RawList(anyval.AsMap(response["flightinfo"])["segments"]) {
+		segment := anyval.AsMap(raw)
+		flight := acNormalizeFlight(anyval.AsString(segment["flight"]))
+		if flight != "" && exclude[flight] {
+			continue
+		}
+		for _, rawLeg := range anyval.RawList(segment["legs"]) {
+			leg := anyval.AsMap(rawLeg)
+			destinationLeg := anyval.AsMap(leg["destination"])
+			station := strings.ToUpper(timestr.Clean(anyval.AsString(destinationLeg["station"])))
+			if station == "" || station != destination {
+				continue
+			}
+			arrival, kind := acPointValue(
+				acTimePointOf(destinationLeg["onTime"], "预计"),
+				acTimePointOf(destinationLeg["schedule"], "计划"),
+			)
+			if arrival == "" || arrival <= bestArrival {
+				continue
+			}
+			bestFlight, bestArrival, bestKind = flight, arrival, kind
+		}
+	}
+	if bestArrival != "" {
+		return bestFlight, bestArrival, bestKind
+	}
+	for _, raw := range anyval.RawList(anyval.AsMap(response["bookingInfo"])["segments"]) {
+		segment := anyval.AsMap(raw)
+		station := strings.ToUpper(timestr.Clean(anyval.AsString(anyval.AsMap(segment["destination"])["station"])))
+		if station == "" || station != destination {
+			continue
+		}
+		info := anyval.AsMap(segment["flightInfo"])
+		flight := acNormalizeFlight(anyval.AsString(info["flight"]))
+		if flight != "" && exclude[flight] {
+			continue
+		}
+		arrival := acBookingArrival(info)
+		if arrival == "" || arrival <= bestArrival {
+			continue
+		}
+		bestFlight, bestArrival, bestKind = flight, arrival, "计划"
+	}
+	return bestFlight, bestArrival, bestKind
+}
+
+// acBookingArrival 订舱段的到达时间：flightInfo.date 是起飞日期，到达跨天时
+// （到达时刻早于起飞时刻，如 12-27 21:30 起飞、12-28 04:10 到达）自动加一天。
+func acBookingArrival(info map[string]any) string {
+	date := timestr.Clean(anyval.AsString(info["date"]))
+	arrive := timestr.Clean(anyval.AsString(anyval.AsMap(info["arrival"])["time"]))
+	if date == "" || arrive == "" {
+		return ""
+	}
+	arrival := date + " " + arrive
+	depart := timestr.Clean(anyval.AsString(anyval.AsMap(info["departure"])["time"]))
+	if depart != "" && len(date) == 10 && arrive < depart {
+		if parsed, err := time.Parse("2006-01-02", date); err == nil {
+			arrival = parsed.AddDate(0, 0, 1).Format("2006-01-02") + " " + arrive
+		}
+	}
+	return arrival
 }
 
 // acWithTotalPieces 给记录补提单整票件数：分批运单各批 pieces 是各批件数，

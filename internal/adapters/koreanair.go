@@ -434,11 +434,18 @@ func buildKoreanAirRecords(shipment map[string]any) []map[string]any {
 		return nil
 	}
 
-	batches := koreanAirSplitBatches(legs)
+	batches, splitAt := koreanAirSplitBatches(legs)
 	total := len(batches)
 	records := make([]map[string]any, 0, total)
 	for index, batch := range batches {
 		first, last := batch[0], batch[len(batch)-1]
+		// 件数取「真正拆批的那一段」：分批可能发生在头程（如 180-60538052，
+		// PVG-ICN 拆成 14+4 两趟、ICN-YYZ 复用同一趟 KE0285），
+		// 末段的件数是整票合计，直接取末段会把每批都算成整票件数。
+		piecesLeg := last
+		if splitAt >= 0 && splitAt < len(batch) {
+			piecesLeg = batch[splitAt]
+		}
 		arrivalRaw, arrivalKind := koreanAirPickArrival(last)
 		label := ""
 		if total > 1 {
@@ -454,7 +461,7 @@ func buildKoreanAirRecords(shipment map[string]any) []map[string]any {
 			"arrival_time":   koreanAirDateTime(arrivalRaw),
 			"arrival_kind":   arrivalKind,
 			"status":         koreanAirBatchStatus(last, shipment),
-			"pieces":         koreanAirAsInt(last["pieces"], shipment["pieces"]),
+			"pieces":         koreanAirAsInt(piecesLeg["pieces"], shipment["pieces"]),
 			"batch_label":    label,
 		})
 	}
@@ -487,7 +494,10 @@ func koreanAirExtractLegs(shipment map[string]any) []map[string]any {
 	return nil
 }
 
-func koreanAirSplitBatches(legs []map[string]any) [][]map[string]any {
+// koreanAirSplitBatches 按航段把运单拆成批次。
+// 返回值第二个是「拆批航段」在批次里的下标：该段的航班在各批之间互不相同，
+// 件数应取这一段；共享航段（各批复用同一条）不参与拆批。
+func koreanAirSplitBatches(legs []map[string]any) ([][]map[string]any, int) {
 	// 有多个 routeNo 时按航线拆（不同航线即不同批次）
 	routeSet := map[string]bool{}
 	for _, leg := range legs {
@@ -510,7 +520,7 @@ func koreanAirSplitBatches(legs []map[string]any) [][]map[string]any {
 		for _, key := range order {
 			batches = append(batches, groups[key])
 		}
-		return batches
+		return batches, -1
 	}
 
 	// 否则按航段（起降站）分组；某航段出现多条 = 同一路线上分多趟走
@@ -528,13 +538,15 @@ func koreanAirSplitBatches(legs []map[string]any) [][]map[string]any {
 		segments[key] = append(segments[key], leg)
 	}
 	if len(order) == 0 {
-		return nil
+		return nil, -1
 	}
 
 	count := 0
-	for _, key := range order {
+	splitAt := -1
+	for position, key := range order {
 		if length := len(segments[key]); length > count {
 			count = length
+			splitAt = position
 		}
 	}
 	batches := make([][]map[string]any, 0, count)
@@ -550,7 +562,7 @@ func koreanAirSplitBatches(legs []map[string]any) [][]map[string]any {
 		}
 		batches = append(batches, batch)
 	}
-	return batches
+	return batches, splitAt
 }
 
 func koreanAirBatchStatus(leg, shipment map[string]any) string {
