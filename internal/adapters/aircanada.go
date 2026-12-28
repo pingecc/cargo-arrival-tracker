@@ -10,6 +10,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -479,6 +480,14 @@ func (a *AirCanadaAdapter) queryOnce(
 				default:
 				}
 				continue
+			}
+			// 调试钩子：设置 AC_GATEWAY_DUMP=<目录> 时把网关原始报文落盘，
+			// 用于排查「站方返回了什么 / 解析漏了什么」。
+			if dumpDir := strings.TrimSpace(os.Getenv("AC_GATEWAY_DUMP")); dumpDir != "" {
+				name := fmt.Sprintf("acgw_%s_%d.json", strings.ReplaceAll(awb, "-", ""), time.Now().Unix())
+				if err := os.WriteFile(filepath.Join(dumpDir, name), []byte(raw), 0o600); err != nil {
+					log.Printf("[aircanada] 落盘网关报文失败：%v", err)
+				}
 			}
 			pageHTML, _ := page.HTML()
 			return payload, pageHTML, nil
