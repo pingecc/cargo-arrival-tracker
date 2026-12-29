@@ -69,11 +69,112 @@ func (q *Queryer) Registry() *rules.Registry {
 	return q.registry
 }
 
+// proxyForRule 取兜底查询用的代理：规则里配了就用规则的，否则用全局设置。
+func (q *Queryer) proxyForRule(rule *rules.Rule) string {
+	if rule != nil {
+		if proxy := strings.TrimSpace(anyval.AsString(rule.Request["proxy"])); proxy != "" {
+			return proxy
+		}
+	}
+	if q.Settings != nil {
+		return q.Settings.ProxyURL
+	}
+	return ""
+}
+
+// enrichFlightStatsArrival 用 FlightStats 反查补齐落地时间（目前仅 014 加航）。
+//
+// 背景：加航航班级网关故障期间（2026-12 连续多日 502，正常浏览器也查不到），
+// 主链路降级成站点级数据（无航班/时间）、AWBHub 兜底只有起飞时间。
+// 此时用已知航班号（flight_no 形如 AC008/AC034，取末段）按出发日期去
+// FlightStats 反查末段航班的到达时间补上。
+//
+// 口径：航班到达 ≠ 货站里程碑（FAR/RCF），所以统一标「预计」（到达航班已过点
+// 也不标「实际」），避免误触发工作台的落地判定与自动停止；站方恢复后主链路
+// 会给出真正的里程碑，下次查询自然覆盖。
+func (q *Queryer) enrichFlightStatsArrival(ctx context.Context, results []model.Result, prefix, proxyURL string) {
+	if prefix != "014" {
+		return
+	}
+	fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 45*time.Second)
+	defer cancel()
+
+	cache := map[string]string{}
+	for index := range results {
+		result := &results[index]
+		if !result.OK || result.FlightNo == nil || (result.ArrivalTime != nil && strings.TrimSpace(*result.ArrivalTime) != "") {
+			continue
+		}
+		flightNo := strings.TrimSpace(*result.FlightNo)
+		if flightNo == "" || result.DepartureTime == nil || len(*result.DepartureTime) < 10 {
+			continue
+		}
+		// 取末段航班（多段时分批行记录的是「首段/末段」）
+		segments := strings.Split(flightNo, "/")
+		last := strings.TrimSpace(segments[len(segments)-1])
+		departureDate := (*result.DepartureTime)[:10]
+		cacheKey := last + "@" + departureDate
+		arrival, cached := cache[cacheKey]
+		if !cached {
+			flight := strings.ToUpper(strings.TrimSpace(last))
+			arrivalInfo, err := adapters.FlightStatsArrival(fetchCtx, flight, departureDate, proxyURL)
+			if err != nil {
+				log.Printf("[flightstats] %s 反查 %s 到达时间失败：%v", result.AWB, flight, err)
+				cache[cacheKey] = ""
+				continue
+			}
+			arrival = arrivalInfo.Time
+			cache[cacheKey] = arrival
+			// 口径统一「预计」；状态里说明数据来源与限制
+			result.ArrivalKind = model.Str("预计")
+			if result.Status == nil || strings.TrimSpace(*result.Status) == "" ||
+				strings.Contains(*result.Status, "运输中") || strings.Contains(*result.Status, "暂无") {
+				result.Status = model.Str("航班 " + arrivalInfo.Flight + " " + arrivalPhrase(arrivalInfo) +
+					"（FlightStats 航班口径，货站里程碑暂缺）")
+			}
+			if result.SourceURL == nil || strings.TrimSpace(*result.SourceURL) == "" {
+				result.SourceURL = model.Str("https://www.flightstats.com/v2/flight-tracker/" + flight)
+			}
+		} else if arrival != "" {
+			result.ArrivalTime = model.Str(arrival)
+			result.ArrivalKind = model.Str("预计")
+		}
+		if arrival != "" {
+			result.ArrivalTime = model.Str(arrival)
+			if result.ArrivalKind == nil || strings.TrimSpace(*result.ArrivalKind) == "" {
+				result.ArrivalKind = model.Str("预计")
+			}
+		}
+	}
+}
+
+// arrivalPhrase 到达时间的描述措辞（过去=已抵达，未来=预计抵达）。
+// 展示时间是目的地当地时区：优先按 FlightStats 给的时区换算成 UTC 判断，
+// 缩写不认识时退回本机时区的粗略比较。
+func arrivalPhrase(info *adapters.FlightArrival) string {
+	if instant, ok := info.InstantUTC(); ok {
+		if time.Now().UTC().After(instant.Add(30 * time.Minute)) {
+			return "已于 " + info.Time + " 抵达"
+		}
+		return "预计 " + info.Time + " 抵达"
+	}
+	parsed, err := time.ParseInLocation("2006-01-02 15:04", info.Time, time.Local)
+	if err != nil {
+		return "预计 " + info.Time + " 抵达"
+	}
+	if time.Now().After(parsed.Add(30 * time.Minute)) {
+		return "已于 " + info.Time + " 抵达"
+	}
+	return "预计 " + info.Time + " 抵达"
+}
+
 // Query 先按航司自己的规则查；结果不可用（没有航班号/落地时间）或失败时，
 // 先试规则指定的兜底适配器（如 014 经 trackandtrace 跳转），再用 AWBHub。
 func (q *Queryer) Query(ctx context.Context, raw string) []model.Result {
 	results := q.queryPrimary(ctx, raw)
 	if hasUsableResults(results) {
+		parsed := awb.Parse(raw)
+		q.enrichFlightStatsArrival(ctx, results, parsed.Prefix, q.proxyForRule(nil))
 		return results
 	}
 	parsed := awb.Parse(raw)
@@ -96,6 +197,7 @@ func (q *Queryer) Query(ctx context.Context, raw string) []model.Result {
 	}
 	fallback, noDataFallback, reason := q.queryAWBHub(ctx, raw)
 	if len(fallback) > 0 {
+		q.enrichFlightStatsArrival(ctx, fallback, parsed.Prefix, q.proxyForRule(rule))
 		return fallback
 	}
 	// 兜底也没拿到：在主错误后面补一句，避免用户以为没走 AWBHub
