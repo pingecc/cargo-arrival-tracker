@@ -33,3 +33,5 @@ extension/.tmp_probe/
 # 系统
 Thumbs.db
 .DS_Store
+# 高佼插件已移附，不入�?
+extension/
