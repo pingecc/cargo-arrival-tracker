@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"arrivaltracker/internal/anyval"
 	"arrivaltracker/internal/config"
+	"arrivaltracker/internal/ocr"
 	"arrivaltracker/internal/rules"
 )
 
@@ -25,11 +27,23 @@ import (
 // 调用前需要建立站点会话（否则接口可能返回一段 HTML 而不是 JSON）：
 // GET 追踪页 → POST 取 QuickTracking 片段（拿 verification_id 与 Cookie）
 // → POST QuickTrackingGet。会话缓存 10 分钟复用。
+//
+// 2026-12 起站点开启了图片验证码（页面的 reCAPTCHA v3 校验在无浏览器
+// 环境下必然不过，于是每次查询都要带 4 位验证码）：
+//
+//	GET /NEC_WEB/Account/GenerateImage?key=<verification_id>
+//
+// 返回绑定该 verification_id 的验证码图（GIF），提交时经 ddddocr 识别后
+// 填进 _verification_code。识别错误会返回 REASON_CODE=NEED_VERIFICATION_CODE，
+// 换一张图重试（最多 evaCaptchaAttempts 次），连续失败时重建会话换 key。
 const (
-	EvaBase       = "https://www.brcargo.com"
-	EvaIndexURL   = EvaBase + "/NEC_WEB/Tracking/QuickTracking/Index"
-	EvaPartialURL = EvaBase + "/NEC_WEB/Tracking/QuickTracking/QuickTrackingPartialView"
-	EvaGetURL     = EvaBase + "/NEC_WEB/Tracking/QuickTracking/QuickTrackingGet"
+	EvaBase            = "https://www.brcargo.com"
+	EvaIndexURL        = EvaBase + "/NEC_WEB/Tracking/QuickTracking/Index"
+	EvaPartialURL      = EvaBase + "/NEC_WEB/Tracking/QuickTracking/QuickTrackingPartialView"
+	EvaGetURL          = EvaBase + "/NEC_WEB/Tracking/QuickTracking/QuickTrackingGet"
+	EvaCaptchaImageURL = EvaBase + "/NEC_WEB/Account/GenerateImage"
+	evaCaptchaAttempts = 8
+	evaNeedCaptchaCode = "NEED_VERIFICATION_CODE"
 )
 
 var (
@@ -59,6 +73,7 @@ var evaStatusLabels = map[string]string{
 
 // EvaAirAdapter 长荣航空货运适配器（纯 HTTP）。
 type EvaAirAdapter struct {
+	fetchMu        sync.Mutex // 同航司串行：验证码与会话强绑定，并发会互相顶掉
 	mu             sync.Mutex
 	sessionAt      time.Time
 	verificationID string
@@ -109,6 +124,23 @@ func (a *EvaAirAdapter) ensureSession(ctx context.Context, timeout time.Duration
 	return a.verificationID, nil
 }
 
+// invalidateSession 丢弃缓存的会话（验证码连续失败时换一个 verification_id）。
+func (a *EvaAirAdapter) invalidateSession() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.sessionAt = time.Time{}
+	a.verificationID = ""
+}
+
+// fetchCaptchaImage 拉一张绑定 verification_id 的验证码图。
+func (a *EvaAirAdapter) fetchCaptchaImage(ctx context.Context, verificationID string, timeout time.Duration) ([]byte, error) {
+	target := EvaCaptchaImageURL + "?key=" + url.QueryEscape(verificationID) +
+		"&_=" + strconv.FormatInt(time.Now().UnixMilli(), 10)
+	// 必须走 getRaw：验证码图是二进制，ReadBody 的字符集兜底解码会破坏字节。
+	return a.client().getRaw(ctx, target,
+		map[string]string{"Accept": "image/avif,image/webp,image/apng,image/*,*/*;q=0.8"}, timeout)
+}
+
 func (a *EvaAirAdapter) query(ctx context.Context, data url.Values, timeout time.Duration) (map[string]any, error) {
 	client := a.client()
 	var lastError error
@@ -145,23 +177,72 @@ func (a *EvaAirAdapter) query(ctx context.Context, data url.Values, timeout time
 
 // Fetch 查询一个运单。
 func (a *EvaAirAdapter) Fetch(ctx context.Context, rule *rules.Rule, awb string) (*FetchResult, error) {
+	// 验证码/会话强绑定：同一时刻只允许一个查询在跑，避免互相把对方的验证码顶掉。
+	a.fetchMu.Lock()
+	defer a.fetchMu.Unlock()
+
 	request := anyval.AsMap(RenderValue(rule.Request, rule, awb))
 	timeout := TimeoutFrom(request, config.Get().FetchTimeout)
 	prefix, serial := splitAWB(awb)
-
-	verificationID, err := a.ensureSession(ctx, timeout)
-	if err != nil {
-		return nil, err
+	attempts := evaCaptchaAttempts
+	if parsed, ok := anyval.Int(request["max_captcha_attempts"]); ok && parsed > 0 {
+		attempts = parsed
 	}
-	payload, err := a.query(ctx, url.Values{
-		"prefix":             {prefix},
-		"AWBNo":              {serial},
-		"_isRobot":           {"N"},
-		"_verification_code": {""},
-		"_verification_id":   {verificationID},
-	}, timeout)
-	if err != nil {
-		return nil, err
+
+	var payload map[string]any
+	var lastError error
+	for attempt := 1; attempt <= attempts; attempt++ {
+		if attempt > 1 {
+			sleepWithContext(ctx, 500*time.Millisecond)
+		}
+		verificationID, err := a.ensureSession(ctx, timeout)
+		if err != nil {
+			return nil, err
+		}
+		image, err := a.fetchCaptchaImage(ctx, verificationID, timeout)
+		if err != nil {
+			lastError = Errorf("获取长荣验证码失败：%v", err)
+			continue
+		}
+		code, err := ocr.Recognize(image)
+		if err != nil {
+			return nil, Errorf("长荣验证码识别不可用：%v（服务器需安装 python3 与 ddddocr，"+
+				"或用 OCR_PYTHON 指定解释器）", err)
+		}
+		code = strings.ToUpper(strings.TrimSpace(code))
+		if code == "" {
+			lastError = Errorf("长荣验证码识别结果为空")
+			continue
+		}
+
+		payload, err = a.query(ctx, url.Values{
+			"prefix":             {prefix},
+			"AWBNo":              {serial},
+			"_isRobot":           {"N"},
+			"_verification_code": {code},
+			"_verification_id":   {verificationID},
+		}, timeout)
+		if err != nil {
+			lastError = err
+			continue
+		}
+		// 验证码没过：换一张图重试；连续失败时连会话一起换。
+		if anyval.Truthy(payload["RETURN_FLAG"]) == false &&
+			strings.TrimSpace(anyval.AsString(payload["REASON_CODE"])) == evaNeedCaptchaCode {
+			lastError = Errorf("长荣验证码识别错误（OCR=%s，第 %d 次）", code, attempt)
+			if attempt%3 == 0 {
+				a.invalidateSession()
+			}
+			continue
+		}
+		lastError = nil
+		break
+	}
+	if lastError != nil {
+		if payload == nil {
+			return nil, Errorf("长荣查询失败：验证码连续 %d 次未通过或请求异常（%v）", attempts, lastError)
+		}
+		return nil, lastError
 	}
 
 	errorText := strings.TrimSpace(anyval.AsString(payload["DESCRIPTION"]))

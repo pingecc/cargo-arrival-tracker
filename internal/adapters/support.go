@@ -117,6 +117,39 @@ func (c *httpClient) get(ctx context.Context, target string, params url.Values, 
 	return c.do(ctx, http.MethodGet, target, nil, headers, timeout)
 }
 
+// getRaw GET 并返回原始字节。图片/验证码等二进制响应不能走 ReadBody，
+// 否则字符集兜底解码会把字节破坏掉。
+func (c *httpClient) getRaw(ctx context.Context, target string, headers map[string]string, timeout time.Duration) ([]byte, error) {
+	effective := timeout
+	if effective <= 0 {
+		effective = c.timeout
+	}
+	if effective > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, effective)
+		defer cancel()
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	if err != nil {
+		return nil, Errorf("请求地址无效：%v", err)
+	}
+	for key, value := range c.headers {
+		request.Header.Set(key, value)
+	}
+	for key, value := range headers {
+		request.Header.Set(key, value)
+	}
+	raw, err := c.client.Do(request)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = raw.Body.Close() }()
+	if raw.StatusCode >= 400 {
+		return nil, Errorf("HTTP %d", raw.StatusCode)
+	}
+	return io.ReadAll(raw.Body)
+}
+
 func (c *httpClient) postForm(ctx context.Context, target string, form url.Values, headers map[string]string, timeout time.Duration) (*response, error) {
 	headers = copyHeaders(headers)
 	if _, exists := headers["Content-Type"]; !exists {
