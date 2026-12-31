@@ -294,6 +294,53 @@ func TestAirChinaArrivalSkipsInterimAndStale(t *testing.T) {
 	}
 }
 
+// TestAirChinaReroutedPastBookingDestination 用户反馈 999-98287232：baseInfo 的目的站
+// 是 PEK，但货到 PEK 后被改配 CA993 继续飞 YYZ 并已签收（DLV）。
+// 目的站与落地都要跟着实际流向走，不能停在第一段 PEK 的 12-26 12:28。
+func TestAirChinaReroutedPastBookingDestination(t *testing.T) {
+	payload := map[string]any{
+		"status": float64(1),
+		"data": map[string]any{
+			airChinaQueryKey: []any{
+				map[string]any{"variableVal": []any{
+					map[string]any{
+						"baseInfo": map[string]any{
+							"startAddress": "CAN", "destination": "PEK", "number": "48",
+							"weight": "925", "weightUnit": "K", "awbNumber": "999-98287232",
+						},
+						"cargoDetails": []any{
+							map[string]any{"status": "MAN(Manifested)", "site": "CAN", "number": "48", "weight": "925", "flight": "CA1380/26Dec", "time": "2026-12-26 08:19", "sortTime": "2026-12-26 08:19:00"},
+							map[string]any{"status": "DEP(Departed)", "site": "CAN", "number": "48", "weight": "925", "flight": "CA1380/26Dec", "time": "2026-12-26 09:39", "sortTime": "2026-12-26 09:39:00"},
+							map[string]any{"status": "RCF(Received)", "site": "PEK", "number": "48", "weight": "925", "flight": "CA1380", "time": "2026-12-26 12:28", "sortTime": "2026-12-26 12:28:00"},
+							map[string]any{"status": "RCF(Received)", "site": "PEK", "number": "48", "weight": "925", "flight": "CA1380", "time": "2026-12-26 14:28", "sortTime": "2026-12-26 14:28:00"},
+							map[string]any{"status": "MAN(Manifested)", "site": "PEK", "number": "48", "weight": "925", "flight": "CA993/29Dec", "time": "2026-12-28 14:42", "sortTime": "2026-12-28 14:42:00"},
+							map[string]any{"status": "MAN(Manifested)", "site": "PEK", "number": "48", "weight": "925", "flight": "CA993/29Dec", "time": "2026-12-29 12:12", "sortTime": "2026-12-29 12:12:00"},
+							map[string]any{"status": "RCF(Received)", "site": "YYZ", "number": "48", "weight": "925", "flight": "CA993", "time": "2026-12-29 12:25", "sortTime": "2026-12-29 12:25:00"},
+							map[string]any{"status": "DEP(Departed)", "site": "PEK", "number": "48", "weight": "925", "flight": "CA993/29Dec", "time": "2026-12-29 12:43", "sortTime": "2026-12-29 12:43:00"},
+							map[string]any{"status": "RCF(Received)", "site": "YYZ", "number": "48", "weight": "925", "flight": "CA993", "time": "2026-12-29 14:05", "sortTime": "2026-12-29 14:05:00"},
+							map[string]any{"status": "DLV(Delivered)", "site": "YYZ", "number": "48", "weight": "925", "flight": "", "time": "2026-12-30 15:50", "sortTime": "2026-12-30 15:50:00"},
+						},
+					},
+				}},
+			},
+		},
+	}
+	records := buildAirChinaRecords(payload, time.Now())
+	if len(records) != 1 {
+		t.Fatalf("记录数 = %d，期望 1", len(records))
+	}
+	record := records[0]
+	if got := recordString(record, "destination"); got != "YYZ" {
+		t.Errorf("destination = %q，期望 YYZ（实际流向的最后一站）", got)
+	}
+	if got := recordString(record, "arrival_time"); got != "2026-12-29 14:05" {
+		t.Errorf("arrival_time = %q，期望 2026-12-29 14:05（YYZ 的实际到达）", got)
+	}
+	if got := recordString(record, "status"); got == "运输中" {
+		t.Errorf("status = %q，已签收不应仍是运输中", got)
+	}
+}
+
 func TestAirChinaSplitStatus(t *testing.T) {
 	cases := []struct{ input, code, label string }{
 		{"DEP(Departed)", "DEP", "Departed"},

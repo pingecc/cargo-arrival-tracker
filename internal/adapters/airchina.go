@@ -876,6 +876,7 @@ func airChinaRecordFromEvents(
 			break
 		}
 	}
+	destination = airChinaFinalDestination(events, destination)
 	arrivalTime := airChinaArrivalTime(events, destination, departureTime)
 	arrivalKind := ""
 	if arrivalTime != "" {
@@ -1074,6 +1075,39 @@ func airChinaArrivalTime(events []airChinaEvent, destination, departure string) 
 		return value
 	}
 	return latest(func(airChinaEvent) bool { return true })
+}
+
+// airChinaFinalDestination 纠正过期的目的站：货到过 baseInfo 的目的站之后又被改配
+// 继续飞（2026-12 999-98287232：baseInfo.destination=PEK，货到 PEK 后 MAN/DEP CA993
+// 转飞 YYZ 并已 DLV 签收），此时目的站跟着实际流向走到最后一站的到达。
+// 没到过目的站（在途）、或到了之后没有再起飞，都保持原目的站不动。
+func airChinaFinalDestination(events []airChinaEvent, destination string) string {
+	if destination == "" {
+		return ""
+	}
+	final := destination
+	arrivedAtDestination := false
+	departedAgain := false
+	for _, event := range events {
+		if event.When == "" {
+			continue
+		}
+		if !arrivedAtDestination {
+			if airChinaIsArrival(event.Code) && event.Site == destination {
+				arrivedAtDestination = true
+			}
+			continue
+		}
+		if event.Code == "DEP" && event.Site == destination {
+			departedAgain = true
+			continue
+		}
+		if departedAgain && airChinaIsArrival(event.Code) &&
+			event.Site != "" && event.Site != destination {
+			final = event.Site
+		}
+	}
+	return final
 }
 
 // airChinaArrivalEventText 找出产生该落地时间的到达节点文案，用于判断口径。
