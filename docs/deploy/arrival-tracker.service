@@ -8,7 +8,7 @@ Type=simple
 User=arrival
 Group=arrival
 WorkingDirectory=/opt/arrival-tracker
-# 配置集中在 /etc/arrival-tracker/env（见 deploy/env.example，或文档 §4）
+# 配置集中在 /etc/arrival-tracker/env，样例见 docs/deploy/env.example
 EnvironmentFile=-/etc/arrival-tracker/env
 ExecStart=/opt/arrival-tracker/arrival-tracker
 Restart=always

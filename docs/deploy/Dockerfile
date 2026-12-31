@@ -1,8 +1,8 @@
 # 清关落地工作台（Go 内置 Web 页面 + 航司查询接口）
 #
-# 构建：docker build -f deploy/Dockerfile -t arrivaltracker .
+# 构建：docker build -f docs/deploy/Dockerfile -t arrival-tracker .
 # 运行：docker run -d -p 8771:8771 -v %cd%/data:/app/data \
-#         -e WORKBENCH_TOKEN=change-me arrivaltracker
+#         -e WORKBENCH_TOKEN=change-me arrival-tracker
 #
 # Web 工作台通过 go:embed 打在二进制里，镜像不需要任何前端产物，也不需要 Node/npm。
 
